@@ -1,0 +1,364 @@
+{
+  "revision": "57b1946d1a72ef055766ac76f2145151ee53feb6",
+  "files": {
+    "samples/trainer/trainer.hpp": {
+      "before": "5c9dd5b56a55a5d4b94aa877449daa31f5a350638bfedaf41e1bc71998c1ade1",
+      "after": "0a4330626ee5f4ade9becfbc308d3c588c2ffe15d2e3567e988a4f0bf2a98531",
+      "edits": [
+        {
+          "index": 13,
+          "remove": 1,
+          "insert": [
+            "// features can be controlled in Settings."
+          ]
+        },
+        {
+          "index": 29,
+          "remove": 0,
+          "insert": [
+            "#include <optional>"
+          ]
+        },
+        {
+          "index": 220,
+          "remove": 1,
+          "insert": [
+            "    bool allowExperimental = true;  // run features whose natives are not corroborated"
+          ]
+        },
+        {
+          "index": 340,
+          "remove": 0,
+          "insert": [
+            "        if (f.cat == Category::Teleport && f.kind == Kind::Action) Log(\"trainer: teleport action \" + f.id);"
+          ]
+        },
+        {
+          "index": 608,
+          "remove": 0,
+          "insert": [
+            "    static constexpr float kLocalDistance = 100.0f;",
+            "",
+            "    static bool FinitePosition(const Vec3& p) {",
+            "        return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);",
+            "    }",
+            "",
+            "    void StreamTeleport(const Ctx& c, const Vec3& p, std::optional<float> heading = std::nullopt) {",
+            "        if (!FinitePosition(p) || (heading && !std::isfinite(*heading))) {",
+            "            Log(\"trainer: teleport refused: invalid destination\");",
+            "            return;",
+            "        }",
+            "        if (c.inVehicle) {",
+            "            Log(\"trainer: exit your vehicle before teleporting to an unloaded area\");",
+            "            return;",
+            "        }",
+            "        if (!exists_(\"START_PLAYER_TELEPORT\") || !exists_(\"IS_PLAYER_TELEPORT_ACTIVE\")",
+            "            || !exists_(\"GET_PLAYER_INDEX\") || !exists_(\"GET_ENTITY_HEADING\")) {",
+            "            Log(\"trainer: streamed teleport is unavailable on this build\");",
+            "            return;",
+            "        }",
+            "        if (A::IS_PLAYER_TELEPORT_ACTIVE()) {",
+            "            Log(\"trainer: wait for the active teleport to finish\");",
+            "            return;",
+            "        }",
+            "        const float angle = heading ? *heading : A::GET_ENTITY_HEADING(c.ped);",
+            "        if (!std::isfinite(angle)) {",
+            "            Log(\"trainer: teleport refused: invalid heading\");",
+            "            return;",
+            "        }",
+            "        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, angle, false, false, false, false, false, false);",
+            "    }",
+            "",
+            "    void TeleportTo(const Ctx& c, const Vec3& p, std::optional<float> heading = std::nullopt) {",
+            "        const Vec3 at = A::GET_ENTITY_COORDS(c.Target(), true);",
+            "        if (!FinitePosition(p) || !FinitePosition(at) || (heading && !std::isfinite(*heading))) {",
+            "            Log(\"trainer: teleport refused: invalid coordinates\");",
+            "            return;",
+            "        }",
+            "        const auto dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;",
+            "        if (dx * dx + dy * dy + dz * dz > kLocalDistance * kLocalDistance) {",
+            "            StreamTeleport(c, p, heading);",
+            "            return;",
+            "        }",
+            "        if (exists_(\"IS_PLAYER_TELEPORT_ACTIVE\") && A::IS_PLAYER_TELEPORT_ACTIVE()) {",
+            "            Log(\"trainer: wait for the active teleport to finish\");",
+            "            return;",
+            "        }",
+            "        MoveTo(c, p);",
+            "        if (heading) A::SET_ENTITY_HEADING(c.Target(), *heading);",
+            "    }",
+            ""
+          ]
+        },
+        {
+          "index": 643,
+          "remove": 1,
+          "insert": [
+            "        if (!model) { Log(\"trainer: no vehicle model selected\"); return; }",
+            "        if (watch_.active) {",
+            "            Log(\"trainer: wait for the active spawn request to finish\");",
+            "            return;",
+            "        }"
+          ]
+        },
+        {
+          "index": 987,
+          "remove": 1,
+          "insert": [
+            "                   TeleportTo(c, V(q.x + 1.0f, q.y, q.z));"
+          ]
+        },
+        {
+          "index": 1358,
+          "remove": 1,
+          "insert": [
+            "          vf.blocked = experimentalVehicle ? nullptr : \"Enable the vehicle-spawn launcher for this Story Mode session\";",
+            "          vf.scriptCall = true;",
+            "          // Vehicle has its own startup opt-in. Keep other guesses behind Settings.",
+            "          vf.guess = true;",
+            "          vf.checked = experimentalVehicle ? \"Vehicle spawning explicitly enabled for this session\" : nullptr; }"
+          ]
+        },
+        {
+          "index": 1370,
+          "remove": 1,
+          "insert": [
+            "          vf.blocked = experimentalVehicle ? nullptr : \"Enable the vehicle-spawn launcher for this Story Mode session\";",
+            "          vf.scriptCall = true;",
+            "          // Vehicle has its own startup opt-in. Keep other guesses behind Settings.",
+            "          vf.guess = true;",
+            "          vf.checked = experimentalVehicle ? \"Vehicle spawning explicitly enabled for this session\" : nullptr; }"
+          ]
+        },
+        {
+          "index": 1475,
+          "remove": 1,
+          "insert": [
+            "               [this](Ctx& c, Feature&) {"
+          ]
+        },
+        {
+          "index": 1478,
+          "remove": 2,
+          "insert": [
+            "                   if (!FinitePosition(w) || (w.x == 0.0f && w.y == 0.0f && w.z == 0.0f)) {",
+            "                       Log(\"trainer: waypoint returned no valid position\");",
+            "                       return;",
+            "                   }",
+            "                   if (w.z != 0.0f) {",
+            "                       TeleportTo(c, w);",
+            "                       return;",
+            "                   }",
+            "                   const Vec3 me = A::GET_ENTITY_COORDS(c.Target(), true);",
+            "                   const float dx = w.x - me.x, dy = w.y - me.y;",
+            "                   if (c.inVehicle || !FinitePosition(me) || dx * dx + dy * dy > kLocalDistance * kLocalDistance",
+            "                       || !exists_(\"GET_SAFE_COORD_FOR_PED\")) {",
+            "                       Log(\"trainer: waypoint has no destination height; use X Y Z with a known height or try a nearby waypoint on foot\");",
+            "                       return;",
+            "                   }",
+            "                   Vec3 ground{};",
+            "                   if (!A::GET_SAFE_COORD_FOR_PED(V(w.x, w.y, me.z), true, shvi_p2u(&ground), 0)",
+            "                       || !FinitePosition(ground)) {",
+            "                       Log(\"trainer: could not resolve a safe ground position for this waypoint\");",
+            "                       return;",
+            "                   }",
+            "                   const float driftX = ground.x - w.x, driftY = ground.y - w.y;",
+            "                   if (driftX * driftX + driftY * driftY > 25.0f * 25.0f) {",
+            "                       Log(\"trainer: safe ground is too far from the waypoint\");",
+            "                       return;",
+            "                   }",
+            "                   TeleportTo(c, ground);"
+          ]
+        },
+        {
+          "index": 1501,
+          "remove": 1,
+          "insert": [
+            "        Action(C::Teleport, \"tp.load\", \"Go to slot\", {\"SET_ENTITY_COORDS\", \"GET_ENTITY_COORDS\", \"SET_ENTITY_HEADING\"}, [this](Ctx& c, Feature&) {"
+          ]
+        },
+        {
+          "index": 1504,
+          "remove": 2,
+          "insert": [
+            "            TeleportTo(c, s.pos, s.heading);"
+          ]
+        },
+        {
+          "index": 1510,
+          "remove": 2,
+          "insert": [
+            "        Action(C::Teleport, \"tp.go\", \"Go to X Y Z\", {\"SET_ENTITY_COORDS\", \"GET_ENTITY_COORDS\"}, [this](Ctx& c, Feature&) {",
+            "            TeleportTo(c, V(Find(\"tp.x\")->f, Find(\"tp.y\")->f, Find(\"tp.z\")->f));"
+          ]
+        },
+        {
+          "index": 1517,
+          "remove": 1,
+          "insert": [
+            "        Action(C::Teleport, \"tp.streamed\", \"Go to X Y Z (engine teleport, loads the area)\", {\"START_PLAYER_TELEPORT\", \"IS_PLAYER_TELEPORT_ACTIVE\", \"GET_PLAYER_INDEX\", \"GET_ENTITY_HEADING\"},"
+          ]
+        },
+        {
+          "index": 1519,
+          "remove": 2,
+          "insert": [
+            "                   StreamTeleport(c, V(Find(\"tp.x\")->f, Find(\"tp.y\")->f, Find(\"tp.z\")->f));"
+          ]
+        },
+        {
+          "index": 1903,
+          "remove": 0,
+          "insert": [
+            "    static std::string ModelLabel(const std::string& entry) {",
+            "        const auto nameEnd = entry.rfind(\" 0x\");",
+            "        if (nameEnd != std::string::npos) {",
+            "            return entry.substr(0, entry.find_last_not_of(\" \\t\", nameEnd) + 1);",
+            "        }",
+            "        if (entry.size() == 18 && entry[0] == '0' && (entry[1] == 'x' || entry[1] == 'X')) {",
+            "            return \"Unknown vehicle \" + entry.substr(12);",
+            "        }",
+            "        return entry;",
+            "    }",
+            ""
+          ]
+        },
+        {
+          "index": 1916,
+          "remove": 1,
+          "insert": [
+            "            m->options.emplace_back(ModelLabel(e));"
+          ]
+        },
+        {
+          "index": 1931,
+          "remove": 1,
+          "insert": [
+            "    // The catalog can provide \"name  0xKEY\", and user lists can also contain raw keys."
+          ]
+        },
+        {
+          "index": 1938,
+          "remove": 2,
+          "insert": [
+            "            const ModelKey key = ParseHashEntry(e);",
+            "            if (!key || std::find(models_.begin(), models_.end(), key) != models_.end()) continue;",
+            "            models_.push_back(key);",
+            "            m->options.push_back(ModelLabel(e));"
+          ]
+        }
+      ]
+    },
+    "samples/trainer/trainer_main.cpp": {
+      "before": "538a2967564caad85bc6b9571c3afc90f9f5324edf6306676d28cdfa220d00f9",
+      "after": "49c7dd516ab9df12a5fcc8842d9e940c0d8bfb85a9ad560a447ed6b91a0284e5",
+      "edits": [
+        {
+          "index": 179,
+          "remove": 1,
+          "insert": []
+        },
+        {
+          "index": 181,
+          "remove": 3,
+          "insert": [
+            "        for (const char* file : {\"trainer_vehicle_catalog.txt\", \"trainer_models.txt\"}) {",
+            "            std::ifstream in(shviDir + file);",
+            "            for (std::string line; std::getline(in, line);) {",
+            "                while (!line.empty() && (line.back() == '\\r' || line.back() == ' ' || line.back() == '\\t')) line.pop_back();",
+            "                if (!line.empty()) models.push_back(line);",
+            "            }"
+          ]
+        }
+      ]
+    },
+    "tests/trainer_tests.cpp": {
+      "before": "880c0e98b111cc34a1be9b22da919d736d62a701c4d5a572818644ca185542e7",
+      "after": "e3e50bbe559a12f94d8aa61c1bd4cc217ca6d7e03ae47650ca360a4472eb3690",
+      "edits": [
+        {
+          "index": 37,
+          "remove": 0,
+          "insert": [
+            "    if (g_hash == H(\"GET_SAFE_COORD_FOR_PED\") && g_ret[0] && g_args.size() == 5) {",
+            "        auto* position = reinterpret_cast<trainer::Vec3*>(static_cast<std::uintptr_t>(g_args[3]));",
+            "        *position = {10.0f, -20.0f, 37.0f, 0.0f};",
+            "    }"
+          ]
+        },
+        {
+          "index": 255,
+          "remove": 0,
+          "insert": [
+            "    CHECK(trainer::Settings{}.allowExperimental);",
+            "    CHECK(!trainer::Settings{}.runBlocked);"
+          ]
+        },
+        {
+          "index": 260,
+          "remove": 1,
+          "insert": [
+            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(10.0f, -20.0f), F(0.0f)};"
+          ]
+        },
+        {
+          "index": 263,
+          "remove": 0,
+          "insert": [
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 0 && Count(\"GET_SAFE_COORD_FOR_PED\") == 1);",
+            "    g_results[H(\"GET_SAFE_COORD_FOR_PED\")] = {1};",
+            "    fx.t.Activate(\"tp.waypoint\");"
+          ]
+        },
+        {
+          "index": 264,
+          "remove": 1,
+          "insert": [
+            "    CHECK(c && c->args[2] == PackXY(10.0f, -20.0f) && c->args[3] == F(37.0f));",
+            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(500.0f, -800.0f), F(0.0f)};",
+            "    fx.t.Activate(\"tp.waypoint\");",
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 0);",
+            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(500.0f, -800.0f), F(30.0f)};",
+            "    fx.t.Activate(\"tp.waypoint\");",
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 1);",
+            "    const Call* streamed = Last(\"START_PLAYER_TELEPORT\");",
+            "    CHECK(streamed && streamed->args[1] == PackXY(500.0f, -800.0f) && streamed->args[2] == F(30.0f));",
+            "    g_results[H(\"IS_PLAYER_TELEPORT_ACTIVE\")] = {1};",
+            "    fx.t.Activate(\"tp.waypoint\");",
+            "    CHECK(Count(\"START_PLAYER_TELEPORT\") == 1);",
+            "    g_results[H(\"IS_PLAYER_TELEPORT_ACTIVE\")] = {0};",
+            "    g_results[H(\"GET_VEHICLE_PED_IS_USING\")] = {kVeh.lo, kVeh.hi};",
+            "    fx.Frame();",
+            "    fx.t.Activate(\"tp.waypoint\");",
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 1);"
+          ]
+        },
+        {
+          "index": 429,
+          "remove": 1,
+          "insert": [
+            "    fx.t.SetModelList({\"Banshee  0x123456789ABCDEF0\", \"0x123456789ABCDEF0\", \"0xFEDC123456789ABC\"});",
+            "    const auto& models = fx.t.Find(\"spawn.model\")->options;",
+            "    CHECK(models.size() == 2 && models[0] == \"Banshee\" && models[1] == \"Unknown vehicle 789ABC\");"
+          ]
+        },
+        {
+          "index": 440,
+          "remove": 2,
+          "insert": [
+            "    CHECK(!fx.t.Find(\"spawn.vehicle\")->blocked && !fx.t.Find(\"spawn.vehicle\")->experimental);",
+            "    CHECK(!fx.t.Find(\"spawn.vehiclecopy\")->blocked && !fx.t.Find(\"spawn.vehiclecopy\")->experimental);"
+          ]
+        },
+        {
+          "index": 453,
+          "remove": 0,
+          "insert": [
+            "    CHECK(fx.t.Activate(\"spawn.vehicle\")); // An active watch retains its task and pin.",
+            "    CHECK(calls == 1 && pins == 1);"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,72 +1,73 @@
 # VIctoryTrainer
 
-The Rust adapter is reusable across Windows x64 VIctory forks. It uses the
-published hosted-start ABI and depends only on the Rust standard library.
-A compatible runtime must call the adapter before handing control to the
-mapped title. The adapter is off by default and intended for offline Story Mode.
-Hosted startup and the F4 menu were verified in a local cool_fox build.
-Other forks need their own compatibility and performance tests.
+A Windows x64 Story Mode trainer integration for VIctory forks that support the ScriptHook VI hosted-start ABI. The adapter and the trainer changes are included as source. Build the pinned ScriptHook VI checkout locally.
 
-## Add the adapter to a fork
+## Features
 
-1. Put [`src/scripthook_host.rs`](src/scripthook_host.rs) beside the runtime's loader entry point. Include
-   it with `#[cfg(windows)] mod scripthook_host;`.
-2. In the execute path, once the title image is mapped and its imports are
-   bound, call the adapter before entering title code. Pass the actual mapped
-   address, PE image size, PE timestamp, and game directory. In VIctory-based
-   trees, the call typically looks like this.
+- F4 opens the trainer in offline Story Mode.
+- Vehicle spawning uses the pinned core's vehicle-specific script wrapper. Enable it for a session with `SHVI_EXPERIMENTAL_VEHICLE=1`. The trainer accepts one pending spawn request at a time.
+- The locally generated catalog supplies 197 readable model names. The spawner still uses each model's full 64-bit key. Unknown vehicles show a short ID, and your existing `trainer_models.txt` is retained.
+- Experimental Mode starts On. It can be turned off in Settings. Actions marked Blocked remain blocked.
+- Teleport actions log their names for crash diagnosis. Long-distance teleports use the engine streaming path on foot. Nearby waypoints with missing elevation request safe ground. A distant waypoint without a height requires the X Y Z action with a known elevation.
 
-   ```rust
-   crate::scripthook_host::start(
-       title_dir,
-       image.base(),
-       image.info().size_of_image as u64,
-       image.info().timestamp,
-   );
-   ```
+The vehicle spawner was confirmed in the local hosted build. The model catalog, Experimental Mode default and waypoint branches passed trainer logic tests. The latest waypoint safeguard still needs in-game verification.
 
-3. Build the fork normally. A fork that already implements the hosted
-   `victory_on_title_mapped` ABI can use its existing loader integration. A
-   fork that exposes no hosted callback needs the loader change. Loading the
-   core as a generic DLL does not supply the mapped title's address or PE data.
+## Build the trainer locally
 
-## Set up the local opt-in
-
-Build the [official ScriptHook VI source](https://github.com/modpapi/scripthook-vi) at
-`57b1946d1a72ef055766ac76f2145151ee53feb6` with Visual Studio 2022 and CMake.
-Run these commands from the root of that checkout.
+You need Git, Python 3.9 or newer, CMake and Visual Studio 2022 with the C++ desktop workload. Run the following from the root of this package.
 
 ```powershell
-$build = Join-Path (Get-Location) 'build-local'
-cmake -S . -B $build -G "Visual Studio 17 2022" -A x64
-cmake --build $build --config Release --target shvi_core trainer --parallel 6
+git clone https://github.com/modpapi/scripthook-vi.git script-hook-local
+git -C script-hook-local checkout --detach 57b1946d1a72ef055766ac76f2145151ee53feb6
+python tools/apply_trainer.py apply script-hook-local
+cmake -S script-hook-local -B script-hook-local/build -G "Visual Studio 17 2022" -A x64
+cmake --build script-hook-local/build --config Release --target shvi_core trainer shvi_trainer_tests --parallel 6
+ctest --test-dir script-hook-local/build -C Release -R "^trainer_logic$" --output-on-failure
 ```
 
-Stage the files in a directory outside the game package.
+Use a fresh checkout for the edits. The tool verifies the revision and source hashes before patching.
 
-| Destination under the local runtime folder | Input |
+## Stage the files outside the game folder
+
+Create a separate profile folder, then place the locally built files as follows.
+
+| Under the trainer profile | Local build input |
 | --- | --- |
-| `shvi/shvi_core.dll` | `<build-dir>/Release/shvi_core.dll` |
-| `shvi/plugins/trainer.asi` | `<build-dir>/shvi/plugins/trainer.asi` |
-| `shvi/natives/1794606036.json` | `nativedb/db/1794606036/native_table_full.json` |
+| `shvi/shvi_core.dll` | `script-hook-local/build/Release/shvi_core.dll` |
+| `shvi/plugins/trainer.asi` | `script-hook-local/build/shvi/plugins/trainer.asi` |
+| `shvi/natives/1794606036.json` | `script-hook-local/nativedb/db/1794606036/native_table_full.json` |
 
-Set `VICTORY_SCRIPTHOOK_DIR` to that folder and `VICTORY_SCRIPTHOOK=1` for an
-offline Story Mode launch. The default directory is `../scripthook` relative
-to the directory containing the runtime executable. With the switch unset or
-set to `0`, the adapter returns before looking for the core. In Story Mode,
-the upstream trainer uses F4. Its offline guard must confirm the game mode
-before scripts can run.
+Generate the optional names from that checkout into your profile.
 
-The currently supported Xbox Series image has PE timestamp `1794606036`.
-The core logs translated native bindings and offline guard transitions in
-`shvi/shvi.log`. A successful hosted startup can still be followed by an
-initialization failure. Inspect that log before claiming the trainer works
-with a given fork or native patch set.
+```powershell
+python tools/apply_trainer.py catalog script-hook-local "D:\VIctoryTrainer\shvi"
+```
 
-## Redistribution
+In the same process that launches your compatible VIctory runtime, set the environment variables below.
 
-This adapter is supplied under [GPL-3.0-or-later](LICENSE). This repository
-contains no ScriptHook VI code or binaries, NativeDB files, game files,
-saves, or logs. The pinned ScriptHook VI revision publishes no license for
-redistributing its code or core/trainer binaries. Build those locally.
-NativeDB has its own CC BY 4.0 license.
+```cmd
+set "VICTORY_SCRIPTHOOK=1"
+set "VICTORY_SCRIPTHOOK_DIR=D:\VIctoryTrainer"
+set "SHVI_EXPERIMENTAL_VEHICLE=1"
+```
+
+Start Story Mode, open **F4 → Spawn**, select a model, and use **Spawn vehicle: listed model**. The trainer's local log is `shvi/shvi.log`. The adapter is off until explicitly enabled, and ScriptHook VI's offline guard applies to all trainer actions.
+
+## Integrate a VIctory fork
+
+A fork with an existing hosted-start loader can use it as-is. To add support, put [scripthook_host.rs](src/scripthook_host.rs) beside the runtime loader entry point and include it as `#[cfg(windows)] mod scripthook_host;`. Once the title image is mapped and its imports are bound, call the adapter before entering title code.
+
+```rust
+crate::scripthook_host::start(
+    title_dir,
+    image.base(),
+    image.info().size_of_image as u64,
+    image.info().timestamp,
+);
+```
+
+The supported Xbox Series image has PE timestamp `1794606036`. Validate hosted startup and stability on each fork.
+
+## Licensing
+
+The adapter and changes in this package are GPL-3.0-or-later. See [LICENSE](LICENSE). The [pinned ScriptHook VI source](https://github.com/modpapi/scripthook-vi/tree/57b1946d1a72ef055766ac76f2145151ee53feb6) is obtained separately. Its CC BY 4.0 notice covers the NativeDB data. This archive contains the adapter and authored edits. Build the upstream core and trainer locally and generate the model catalog from your checkout.

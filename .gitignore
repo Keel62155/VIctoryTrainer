@@ -13,3 +13,8 @@
 *.pdb
 *.log
 *.zip
+
+/script-hook-local/
+__pycache__/
+trainer_vehicle_catalog.txt
+trainer_models.txt
