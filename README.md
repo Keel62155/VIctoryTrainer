@@ -1,72 +1,103 @@
-# VIctoryTrainer
+# VctoryTrainer
 
-The Rust adapter is reusable across Windows x64 VIctory forks. It uses the
-published hosted-start ABI and depends only on the Rust standard library.
-A compatible runtime must call the adapter before handing control to the
-mapped title. The adapter is off by default and intended for offline Story Mode.
-Hosted startup and the F4 menu were verified in a local cool_fox build.
-Other forks need their own compatibility and performance tests.
+**An in-game GTA VI trainer designed for VIctory-based Xbox Series X|S compatibility layers on Windows.**
 
-## Add the adapter to a fork
+VctoryTrainer brings single-player modding and in-game trainer functionality to GTA VI through ScriptHook VI integration. The project aims to support multiple VIctory ports and forks rather than being exclusive to VIctoryUnified.
 
-1. Put [`src/scripthook_host.rs`](src/scripthook_host.rs) beside the runtime's loader entry point. Include
-   it with `#[cfg(windows)] mod scripthook_host;`.
-2. In the execute path, once the title image is mapped and its imports are
-   bound, call the adapter before entering title code. Pass the actual mapped
-   address, PE image size, PE timestamp, and game directory. In VIctory-based
-   trees, the call typically looks like this.
+## Features
 
-   ```rust
-   crate::scripthook_host::start(
-       title_dir,
-       image.base(),
-       image.info().size_of_image as u64,
-       image.info().timestamp,
-   );
-   ```
+- In-game trainer menu accessible with **F4**.
+- ScriptHook VI integration.
+- Native game function support.
+- Player, vehicle and world modification options provided by the upstream trainer.
+- No external DLL injector required.
+- No Cheat Engine required.
+- Optional integration, disabled by default.
+- Designed for multiple VIctory forks.
+- Keeps original game files untouched.
+- Offline Story Mode support.
 
-3. Build the fork normally. A fork that already implements the hosted
-   `victory_on_title_mapped` ABI can use its existing loader integration. A
-   fork that exposes no hosted callback needs the loader change. Loading the
-   core as a generic DLL does not supply the mapped title's address or PE data.
+## Compatibility
 
-## Set up the local opt-in
+| Project | Status |
+|---|---|
+| VIctoryUnified | Tested and working |
+| VIctory-NVIDIA | Not yet tested |
+| AnyXboxX | Not yet tested |
+| ScarlettPort | Not yet tested |
+| Project Neptune | Not yet tested |
+| Other VIctory forks | Integration required |
 
-Build the [official ScriptHook VI source](https://github.com/modpapi/scripthook-vi) at
-`57b1946d1a72ef055766ac76f2145151ee53feb6` with Visual Studio 2022 and CMake.
-Run these commands from the root of that checkout.
+VctoryTrainer is designed to be portable across Windows x64 VIctory-based compatibility layers. Universal compatibility is a development goal.
 
-```powershell
-$build = Join-Path (Get-Location) 'build-local'
-cmake -S . -B $build -G "Visual Studio 17 2022" -A x64
-cmake --build $build --config Release --target shvi_core trainer --parallel 6
+## Installation
+
+1. Download VctoryTrainer.
+2. Follow the included host adapter integration instructions for your VIctory fork.
+3. Obtain ScriptHook VI from its official repository.
+4. Install the required files into your compatibility layer's installation directory.
+5. Enable the trainer using the following launch switch:
+
+```ini
+VICTORY_SCRIPTHOOK=1
 ```
 
-Stage the files in a directory outside the game package.
+6. Launch GTA VI in Story Mode.
+7. Press **F4** to open the trainer.
 
-| Destination under the local runtime folder | Input |
-| --- | --- |
-| `shvi/shvi_core.dll` | `<build-dir>/Release/shvi_core.dll` |
-| `shvi/plugins/trainer.asi` | `<build-dir>/shvi/plugins/trainer.asi` |
-| `shvi/natives/1794606036.json` | `nativedb/db/1794606036/native_table_full.json` |
+## Development Roadmap
 
-Set `VICTORY_SCRIPTHOOK_DIR` to that folder and `VICTORY_SCRIPTHOOK=1` for an
-offline Story Mode launch. The default directory is `../scripthook` relative
-to the directory containing the runtime executable. With the switch unset or
-set to `0`, the adapter returns before looking for the core. In Story Mode,
-the upstream trainer uses F4. Its offline guard must confirm the game mode
-before scripts can run.
+- [x] ScriptHook VI integration
+- [x] Functional in-game F4 trainer
+- [x] Reusable host adapter
+- [x] Preserve original game files
+- [x] Verified offline Story Mode functionality
+- [ ] Universal VIctory fork compatibility
+- [ ] Simplified installation
+- [ ] Player money modification
+- [ ] Cash pickup spawning
+- [ ] Additional vehicle spawning functionality
+- [ ] Expanded trainer options
+- [ ] Community-developed mod support
+- [ ] Complete performance-overhead testing
 
-The currently supported Xbox Series image has PE timestamp `1794606036`.
-The core logs translated native bindings and offline guard transitions in
-`shvi/shvi.log`. A successful hosted startup can still be followed by an
-initialization failure. Inspect that log before claiming the trainer works
-with a given fork or native patch set.
+## Credits & Acknowledgements
 
-## Redistribution
+### Keel62155
+VctoryTrainer development, integration, testing and maintenance.
 
-This adapter is supplied under [GPL-3.0-or-later](LICENSE). This repository
-contains no ScriptHook VI code or binaries, NativeDB files, game files,
-saves, or logs. The pinned ScriptHook VI revision publishes no license for
-redistributing its code or core/trainer binaries. Build those locally.
-NativeDB has its own CC BY 4.0 license.
+### Anh
+Special thanks to Anh for helping me discover ScriptHook VI and pointing me in the right direction. His help saved a significant amount of reverse-engineering work and helped make this project possible.
+
+### modpapi — ScriptHook VI
+Credit for the original ScriptHook VI framework, native function research, NativeDB and upstream trainer functionality.
+
+https://github.com/modpapi/scripthook-vi
+
+### NitricAcidDev — VIctory-Omega-Fork
+Credit for demonstrating ScriptHook VI integration within a VIctory-based runtime.
+
+https://github.com/NitricAcidDev/VIctory-Omega-Fork
+
+### VIctory Developers & Community
+Thank you to everyone contributing to VIctory, Xbox-to-PC compatibility, reverse engineering and GTA VI modding.
+
+## Licensing
+
+The VctoryTrainer host adapter is intended to be distributed under the GPL-3.0 license.
+
+ScriptHook VI is a separate third-party project. Its source code, native database and binaries remain subject to their respective authors' terms and are not redistributed with this repository.
+
+## Disclaimer
+
+VctoryTrainer is an experimental project intended exclusively for offline, single-player gameplay.
+
+This project is not affiliated with Rockstar Games, Take-Two Interactive or Microsoft.
+
+No copyrighted game files, proprietary SDKs or game executables are distributed.
+
+Always back up your saves before using experimental mods.
+
+---
+
+**Built for the entire VIctory community, not just one fork.**
