@@ -7,10 +7,19 @@ A Windows x64 Story Mode trainer integration for VIctory forks that support the 
 - F4 opens the trainer in offline Story Mode.
 - Vehicle spawning uses the pinned core's vehicle-specific script wrapper. Enable it for a session with `SHVI_EXPERIMENTAL_VEHICLE=1`. The trainer accepts one pending spawn request at a time.
 - The locally generated catalog supplies 197 readable model names. The spawner still uses each model's full 64-bit key. Unknown vehicles show a short ID, and your existing `trainer_models.txt` is retained.
+- **Equip weapon** shows readable English labels for 45 catalog entries and keeps the original weapon hashes. The unresolved entry is labeled **Unknown weapon 0x6AF53031**. Display labels are matched against the [SaveRift GTA VI weapon catalog](https://github.com/SaveRift/SaveRift-Ecosystem/blob/main/ecosystem/plugins/gta-vi/data/entities/weapons.json) (GTA.ZONE), with names cross-checked against the [NotHGM GTA VI hash database](https://github.com/NotHGM/gta6-hash-database).
+- **Give weapon collection** has readable labels for 30 of 31 entries. The remaining ID is shown as **Unknown collection 0xF739D07E**. Labels track the matched tokens in the [GTA VI hash database](https://github.com/NotHGM/gta6-hash-database), and the original selection order and IDs are retained.
+- **Spawn > Search vehicles** filters the catalog as you type a model name or hex ID. Arrow keys move through the results, Enter selects the vehicle for **Spawn vehicle: listed model**, Backspace erases a character, and Esc returns to Spawn.
 - Experimental Mode starts On. It can be turned off in Settings. Actions marked Blocked remain blocked.
 - **To map waypoint** uses a queued destination load and an engine safe-ground check before moving the player. It is experimental and works on foot. Select it from **F4 > Teleport**. A valid selection closes the menu automatically, and the 15-second timer starts when the destination begins loading. The trainer log distinguishes a scene load timeout from a loaded scene with no safe ground.
 
 The vehicle spawner was confirmed in the local hosted build. Trainer logic tests cover the waypoint queue, successful and invalid ground checks, cancellation and cleanup. The new waypoint path has not been tested in-game.
+
+## Loadout-based weapon grants
+
+Use **Equip weapon** to choose a weapon, then **Find loadout for selected weapon**. The trainer applies collections one at a time, allowing five seconds for each to update the inventory. It stops at the first collection that grants the selected weapon. If no collection grants it, the trainer reapplies the largest loadout it observed, when one was found.
+
+**Apply largest loadout** compares the weapon IDs before and after each collection. It requests the largest observed loadout among collections that added at least one listed weapon. If none did, the trainer reports that without reapplying a collection. It replaces your current weapons, and a complete scan takes about two and a half minutes. **Stop loadout search** stops the scan and keeps the current loadout. The trainer log records the result. These actions use the collection native, with the new scan logic tested against a mock host.
 
 ## Restricted weapon controls (experimental)
 

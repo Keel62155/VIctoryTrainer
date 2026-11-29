@@ -3,7 +3,7 @@
   "files": {
     "samples/trainer/trainer.hpp": {
       "before": "5c9dd5b56a55a5d4b94aa877449daa31f5a350638bfedaf41e1bc71998c1ade1",
-      "after": "9c4b7046329c8f9e053431faae72831d0a1441e8154818ec79767bf0db753453",
+      "after": "e3f6ddbf7bc0b0bfdeb5848745696a60c58d6578492d9e4a5083eb704a5c0e9c",
       "edits": [
         {
           "index": 13,
@@ -13,12 +13,24 @@
           ]
         },
         {
+          "index": 23,
+          "remove": 0,
+          "insert": [
+            "#include <bitset>"
+          ]
+        },
+        {
           "index": 29,
           "remove": 0,
           "insert": [
             "#include <limits>",
             "#include <optional>"
           ]
+        },
+        {
+          "index": 150,
+          "remove": 13,
+          "insert": []
         },
         {
           "index": 185,
@@ -35,6 +47,13 @@
           ]
         },
         {
+          "index": 259,
+          "remove": 1,
+          "insert": [
+            "            if (f.id == id || (id == \"weapon.giveall\" && f.id == \"weapon.bestcollection\")) return &f;"
+          ]
+        },
+        {
           "index": 299,
           "remove": 1,
           "insert": [
@@ -46,8 +65,14 @@
           "index": 312,
           "remove": 0,
           "insert": [
-            "        StepWaypoint();"
+            "        StepWaypoint();",
+            "        StepCollectionScan();"
           ]
+        },
+        {
+          "index": 326,
+          "remove": 1,
+          "insert": []
         },
         {
           "index": 340,
@@ -57,10 +82,37 @@
           ]
         },
         {
-          "index": 374,
-          "remove": 1,
+          "index": 373,
+          "remove": 2,
           "insert": [
-            "                                     \"weapon.giveall\", \"weapon.drop\", \"weapon.hide\", \"weapon.keepdrop\", \"weapon.allowinputs\"}},"
+            "            {C::Weapons, \"Weapons\", {\"weapon.collection\", \"weapon.equip\", \"weapon.give\", \"weapon.bestcollection\",",
+            "                                     \"weapon.cancelcollection\", \"weapon.drop\", \"weapon.hide\", \"weapon.keepdrop\", \"weapon.allowinputs\"}},"
+          ]
+        },
+        {
+          "index": 442,
+          "remove": 0,
+          "insert": [
+            "        if (f.id == \"weapon.give\" || f.id == \"weapon.bestcollection\")",
+            "            return \"Replaces your weapons while testing loadouts\";",
+            "        if (f.id == \"weapon.cancelcollection\") return \"Keeps the currently applied loadout\";"
+          ]
+        },
+        {
+          "index": 462,
+          "remove": 0,
+          "insert": [
+            "        vehicleSearchPage_ = &menu.AddPage(\"VEHICLE SEARCH\");",
+            "        BuildVehicleSearch(menu);"
+          ]
+        },
+        {
+          "index": 477,
+          "remove": 0,
+          "insert": [
+            "            if (f.id == \"spawn.model\") {",
+            "                p.Submenu(\"Search vehicles\", *vehicleSearchPage_).Hint(\"Type a model name or hex ID\");",
+            "            }"
           ]
         },
         {
@@ -76,6 +128,48 @@
             "                        }",
             "                    });",
             "                    break;"
+          ]
+        },
+        {
+          "index": 496,
+          "remove": 0,
+          "insert": [
+            "    }",
+            "",
+            "    bool IsVehicleSearchOpen(const shvi::ui::Menu& menu) const {",
+            "        return menu.IsOpen() && &menu.Current() == vehicleSearchPage_;",
+            "    }",
+            "",
+            "    shvi::ui::Action HandleMenuKey(shvi::ui::Menu& menu, std::uint32_t key) {",
+            "        namespace ui = shvi::ui;",
+            "        const bool searching = IsVehicleSearchOpen(menu);",
+            "        if (searching && key == ui::vk::Back && !vehicleQuery_.empty()) {",
+            "            vehicleQuery_.pop_back();",
+            "            BuildVehicleSearch(menu);",
+            "            menu.ResetCursor();",
+            "            return ui::Action::None;",
+            "        }",
+            "        if (searching && IsVehicleQueryKey(key)) {",
+            "            if (vehicleQuery_.size() < 32) {",
+            "                vehicleQuery_.push_back(static_cast<char>(key));",
+            "                BuildVehicleSearch(menu);",
+            "                menu.ResetCursor();",
+            "            }",
+            "            return ui::Action::None;",
+            "        }",
+            "",
+            "        static const ui::KeyMap keys;",
+            "        const auto action = searching && key == 0x1B ? ui::Action::Back : keys.Map(key);",
+            "        menu.Handle(action);",
+            "        if (!searching && IsVehicleSearchOpen(menu)) {",
+            "            BuildVehicleSearch(menu);",
+            "            menu.ResetCursor();",
+            "        }",
+            "        return action;",
+            "    }",
+            "",
+            "    static bool IsVehicleQueryKey(std::uint32_t key) {",
+            "        return (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9') || key == ' ';"
           ]
         },
         {
@@ -239,6 +333,11 @@
           ]
         },
         {
+          "index": 614,
+          "remove": 17,
+          "insert": []
+        },
+        {
           "index": 643,
           "remove": 1,
           "insert": [
@@ -247,6 +346,131 @@
             "            Log(\"trainer: wait for the active spawn request to finish\");",
             "            return;",
             "        }"
+          ]
+        },
+        {
+          "index": 702,
+          "remove": 1,
+          "insert": [
+            "    using ListedWeapons = std::bitset<std::size(kWeapons)>;"
+          ]
+        },
+        {
+          "index": 704,
+          "remove": 3,
+          "insert": [
+            "        Ref player;",
+            "        std::uint32_t wanted = 0;",
+            "        int index = -1, best = -1, bestCount = 0;",
+            "        std::uint32_t lastApply = 0;",
+            "        ListedWeapons before;"
+          ]
+        },
+        {
+          "index": 708,
+          "remove": 5,
+          "insert": [
+            "    std::optional<CollectionScan> scan_;",
+            "",
+            "    static ListedWeapons ReadListedWeapons(const Ref& ped) {",
+            "        ListedWeapons weapons;",
+            "        for (std::size_t i = 0; i < std::size(kWeapons); ++i) {",
+            "            const auto key = kWeapons[i].hash;",
+            "            if (key != kUnarmedWeapon && A::HAS_PED_GOT_WEAPON(ped, key, 0, false)) weapons.set(i);",
+            "        }",
+            "        return weapons;"
+          ]
+        },
+        {
+          "index": 714,
+          "remove": 16,
+          "insert": [
+            "",
+            "    static constexpr std::uint32_t kUnarmedWeapon = 0x5595784Fu;",
+            "",
+            "    void StartCollectionScan(const Ref& ped, std::uint32_t wanted) {",
+            "        if (scan_) {",
+            "            Log(\"trainer: loadout search already running\");"
+          ]
+        },
+        {
+          "index": 732,
+          "remove": 6,
+          "insert": [
+            "        if (wanted == kUnarmedWeapon || (wanted && A::HAS_PED_GOT_WEAPON(ped, wanted, 0, false))) {",
+            "            Log(\"trainer: selected weapon is already available\");",
+            "            return;"
+          ]
+        },
+        {
+          "index": 739,
+          "remove": 0,
+          "insert": [
+            "        scan_ = CollectionScan{ped, wanted};",
+            "        Log(\"trainer: searching loadouts; this replaces your current weapons\");"
+          ]
+        },
+        {
+          "index": 740,
+          "remove": 0,
+          "insert": [
+            "",
+            "    void StopCollectionScan(const char* message) {",
+            "        if (!scan_) return;",
+            "        scan_.reset();",
+            "        Log(message);",
+            "    }",
+            "",
+            "    void StepCollectionScan() {",
+            "        if (!scan_) return;",
+            "        auto& scan = *scan_;",
+            "        if (!Same(scan.player, ctx_.ped) || !exists_(\"_GIVE_WEAPON_COLLECTION_TO_PED\")",
+            "            || !exists_(\"HAS_PED_GOT_WEAPON\")) {",
+            "            StopCollectionScan(\"trainer: loadout search stopped after player or native state changed\");",
+            "            return;",
+            "        }",
+            "        // Earlier runs found the inventory populated after several seconds.",
+            "        if (scan.index >= 0 && ctx_.nowMs - scan.lastApply < 5000) return;",
+            "        const int total = static_cast<int>(std::size(kWeaponCollections));",
+            "        const auto current = ReadListedWeapons(ctx_.ped);",
+            "        if (scan.index >= 0) {",
+            "            const auto& collection = kWeaponCollections[scan.index];",
+            "            if (scan.wanted && A::HAS_PED_GOT_WEAPON(ctx_.ped, scan.wanted, 0, false)) {",
+            "                Log(std::string(\"trainer: selected weapon found in \") + collection.name);",
+            "                scan_.reset();",
+            "                return;",
+            "            }",
+            "            const int count = static_cast<int>(current.count());",
+            "            const auto gained = current & ~scan.before;",
+            "            const auto lost = scan.before & ~current;",
+            "            char line[256];",
+            "            std::snprintf(line, sizeof(line), \"trainer: loadout %s: %d listed weapons (%zu gained, %zu lost)\",",
+            "                          collection.name, count, gained.count(), lost.count());",
+            "            Log(line);",
+            "            if (gained.any() && count > scan.bestCount) {",
+            "                scan.bestCount = count;",
+            "                scan.best = scan.index;",
+            "            }",
+            "        }",
+            "        ++scan.index;",
+            "        while (scan.index < total && kWeaponCollections[scan.index].hash == 0x066532DDu) ++scan.index;",
+            "        if (scan.index < total) {",
+            "            scan.before = current;",
+            "            A::_GIVE_WEAPON_COLLECTION_TO_PED(ctx_.ped, kWeaponCollections[scan.index].hash, 0x066532DDu);",
+            "            scan.lastApply = ctx_.nowMs;",
+            "            return;",
+            "        }",
+            "        if (scan.wanted) Log(\"trainer: no tested loadout granted the selected weapon\");",
+            "        if (scan.best >= 0) {",
+            "            const auto& best = kWeaponCollections[scan.best];",
+            "            A::_GIVE_WEAPON_COLLECTION_TO_PED(ctx_.ped, best.hash, 0x066532DDu);",
+            "            Log(std::string(\"trainer: requested largest loadout with a verified weapon gain: \") + best.name);",
+            "        } else {",
+            "            Log(\"trainer: no tested loadout produced a verified grant of listed weapons\");",
+            "        }",
+            "        scan_.reset();",
+            "    }",
+            ""
           ]
         },
         {
@@ -269,6 +493,36 @@
             "                   };",
             "                   for (auto action : actions) A::ENABLE_CONTROL_ACTION(0, action, false);",
             "               }).guess = true;"
+          ]
+        },
+        {
+          "index": 1162,
+          "remove": 1,
+          "insert": [
+            "               [this](Ctx& c, Feature& f) {",
+            "                   StopCollectionScan(\"trainer: loadout search stopped by a manual selection\");"
+          ]
+        },
+        {
+          "index": 1167,
+          "remove": 9,
+          "insert": [
+            "        Action(C::Weapons, \"weapon.bestcollection\", \"Apply largest loadout (replaces weapons)\",",
+            "               {\"_GIVE_WEAPON_COLLECTION_TO_PED\", \"HAS_PED_GOT_WEAPON\"},",
+            "               [this](Ctx& c, Feature&) { StartCollectionScan(c.ped, 0); }).checked = \"uses the collection grant tested in runs 47 and 50\";"
+          ]
+        },
+        {
+          "index": 1180,
+          "remove": 9,
+          "insert": [
+            "        Action(C::Weapons, \"weapon.give\", \"Find loadout for selected weapon\",",
+            "               {\"_GIVE_WEAPON_COLLECTION_TO_PED\", \"HAS_PED_GOT_WEAPON\"}, [this](Ctx& c, Feature&) {",
+            "                   const std::uint32_t weapon = HashAt(kWeapons, Find(\"weapon.equip\")->i);",
+            "                   if (weapon) StartCollectionScan(c.ped, weapon);",
+            "               }).checked = \"uses the collection grant tested in runs 47 and 50\";",
+            "        Action(C::Weapons, \"weapon.cancelcollection\", \"Stop loadout search\", {},",
+            "               [this](Ctx&, Feature&) { StopCollectionScan(\"trainer: loadout search canceled; current loadout retained\"); });"
           ]
         },
         {
@@ -348,6 +602,34 @@
           "index": 1903,
           "remove": 0,
           "insert": [
+            "    static std::string SearchKey(std::string_view value) {",
+            "        std::string folded;",
+            "        for (char ch : value) {",
+            "            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');",
+            "            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) folded += ch;",
+            "        }",
+            "        return folded;",
+            "    }",
+            "",
+            "    void BuildVehicleSearch(shvi::ui::Menu& menu) {",
+            "        auto& page = *vehicleSearchPage_;",
+            "        page.ClearItems();",
+            "        page.SetSearchBar(vehicleQuery_.empty() ? \"Search: type a vehicle name or ID\" : \"Search: \" + vehicleQuery_);",
+            "        const auto query = SearchKey(vehicleQuery_);",
+            "        Feature* model = Find(\"spawn.model\");",
+            "        for (std::size_t i = 0; i < models_.size(); ++i) {",
+            "            char key[19];",
+            "            std::snprintf(key, sizeof(key), \"0x%016llX\", static_cast<unsigned long long>(models_[i]));",
+            "            const auto& label = model->options[i];",
+            "            if (SearchKey(label).find(query) == std::string::npos && SearchKey(key).find(query) == std::string::npos) continue;",
+            "            page.Button(label, [model, i, &menu] {",
+            "                model->i = static_cast<int>(i);",
+            "                menu.Handle(shvi::ui::Action::Back);",
+            "            }).Hint(\"Enter  select      Backspace  erase      Esc  back\");",
+            "        }",
+            "        if (page.Items().empty()) page.Section(models_.empty() ? \"No vehicles in the catalog\" : \"No matching vehicles\");",
+            "    }",
+            "",
             "    static std::string ModelLabel(const std::string& entry) {",
             "        const auto nameEnd = entry.rfind(\" 0x\");",
             "        if (nameEnd != std::string::npos) {",
@@ -386,6 +668,14 @@
           ]
         },
         {
+          "index": 1957,
+          "remove": 0,
+          "insert": [
+            "    shvi::ui::Page* vehicleSearchPage_ = nullptr;",
+            "    std::string vehicleQuery_;"
+          ]
+        },
+        {
           "index": 1959,
           "remove": 0,
           "insert": [
@@ -396,8 +686,59 @@
     },
     "samples/trainer/trainer_main.cpp": {
       "before": "538a2967564caad85bc6b9571c3afc90f9f5324edf6306676d28cdfa220d00f9",
-      "after": "c1bca7dff07b46a1389020143d9522408f27c43064ad2dce45c09a4ee9da306b",
+      "after": "c501ded01d4e2d4d0e2f727822da8fe3bbce82d6e74558d0f4a1a19056a6f0ab",
       "edits": [
+        {
+          "index": 19,
+          "remove": 0,
+          "insert": [
+            "#include <deque>"
+          ]
+        },
+        {
+          "index": 20,
+          "remove": 0,
+          "insert": [
+            "#include <mutex>"
+          ]
+        },
+        {
+          "index": 30,
+          "remove": 1,
+          "insert": [
+            "std::atomic<bool> g_menuOpen{false};",
+            "std::mutex g_inputMutex;",
+            "std::deque<std::uint32_t> g_pendingInput;"
+          ]
+        },
+        {
+          "index": 33,
+          "remove": 1,
+          "insert": [
+            "std::uint32_t PopMenuKey() {",
+            "    std::lock_guard lock(g_inputMutex);",
+            "    if (g_pendingInput.empty()) return 0;",
+            "    const auto key = g_pendingInput.front();",
+            "    g_pendingInput.pop_front();",
+            "    return key;",
+            "}",
+            "",
+            "void OnKey(std::uint32_t vk, int isDown, void*) {"
+          ]
+        },
+        {
+          "index": 36,
+          "remove": 1,
+          "insert": [
+            "    static const shvi::ui::KeyMap keys;",
+            "    if (!isDown) return;",
+            "    const auto action = keys.Map(vk);",
+            "    const bool textKey = g_menuOpen.load() && (trainer::Trainer::IsVehicleQueryKey(vk) || vk == 0x1B);",
+            "    if (action == shvi::ui::Action::None && !textKey) return;",
+            "    std::lock_guard lock(g_inputMutex);",
+            "    if (g_pendingInput.size() < 64) g_pendingInput.push_back(vk);"
+          ]
+        },
         {
           "index": 179,
           "remove": 1,
@@ -416,29 +757,50 @@
           ]
         },
         {
-          "index": 229,
+          "index": 228,
+          "remove": 2,
+          "insert": [
+            "        t.SetNoclipInput(t.IsVehicleSearchOpen(*menu) ? 0.0f : static_cast<float>(g_forward.load() - g_back.load()));",
+            "        t.Tick(menu->IsOpen());"
+          ]
+        },
+        {
+          "index": 251,
+          "remove": 3,
+          "insert": [
+            "        while (const auto key = PopMenuKey()) {",
+            "            const auto a = t.HandleMenuKey(*menu, key);",
+            "            g_menuOpen.store(menu->IsOpen());",
+            "            if (a != ui::Action::None && keyLog < 60) {  // log the first navigation events"
+          ]
+        },
+        {
+          "index": 300,
           "remove": 1,
           "insert": [
-            "        t.Tick(menu->IsOpen());"
+            "    int rc = a->keyboard_register(&OnKey, nullptr);"
           ]
         }
       ]
     },
     "tests/trainer_tests.cpp": {
       "before": "880c0e98b111cc34a1be9b22da919d736d62a701c4d5a572818644ca185542e7",
-      "after": "3f0e8603d832a9c9b5412efdd436f2c71484e9dc1eee4cc1b804069d09ffc633",
+      "after": "978a54a91bfaf10183f774b817b510a387c4d002dd4a8b880e03def8b4ad9539",
       "edits": [
         {
           "index": 28,
           "remove": 0,
           "insert": [
-            "std::optional<trainer::Vec3> g_safeGround;"
+            "std::optional<trainer::Vec3> g_safeGround;",
+            "std::optional<std::uint32_t> g_onlyWeapon;"
           ]
         },
         {
           "index": 37,
           "remove": 0,
           "insert": [
+            "    if (g_hash == H(\"HAS_PED_GOT_WEAPON\") && g_onlyWeapon && g_args.size() >= 3)",
+            "        g_ret[0] = g_args[2] == *g_onlyWeapon;",
             "    if (g_hash == H(\"GET_SAFE_COORD_FOR_PED\") && g_ret[0] && g_args.size() == 5 && g_safeGround) {",
             "        auto* position = reinterpret_cast<trainer::Vec3*>(static_cast<std::uintptr_t>(g_args[3]));",
             "        *position = *g_safeGround;",
@@ -449,13 +811,120 @@
           "index": 85,
           "remove": 0,
           "insert": [
-            "    g_safeGround.reset();"
+            "    g_safeGround.reset();",
+            "    g_onlyWeapon.reset();"
           ]
         },
         {
           "index": 168,
           "remove": 0,
           "insert": [
+            "}",
+            "",
+            "void TestWeaponCollectionLabelsAndHashes() {",
+            "    Fixture fx;",
+            "    auto* collection = fx.t.Find(\"weapon.collection\");",
+            "    CHECK(collection && collection->options.size() == std::size(trainer::kWeaponCollections));",
+            "    if (!collection || collection->options.size() != std::size(trainer::kWeaponCollections)) return;",
+            "    for (std::size_t i = 0; i < collection->options.size(); ++i) {",
+            "        collection->i = static_cast<int>(i);",
+            "        CHECK(fx.t.Activate(*collection));",
+            "        const Call* call = Last(\"_GIVE_WEAPON_COLLECTION_TO_PED\");",
+            "        CHECK(call && call->args == (std::vector<std::uint64_t>{",
+            "            kPed.lo, kPed.hi, trainer::kWeaponCollections[i].hash, 0x066532DDu}));",
+            "        if (trainer::kWeaponCollections[i].hash == 0x8085641Cu)",
+            "            CHECK(collection->options[i] == \"Kingfisher - One-Handed\");",
+            "        if (trainer::kWeaponCollections[i].hash == 0xF739D07Eu)",
+            "            CHECK(collection->options[i] == \"Unknown collection 0xF739D07E\");",
+            "    }",
+            "}",
+            "",
+            "void TestLoadoutForSelectedWeapon() {",
+            "    Fixture fx;",
+            "    auto* equip = fx.t.Find(\"weapon.equip\");",
+            "    equip->i = 1;",
+            "    CHECK(fx.t.Activate(\"weapon.give\"));",
+            "    CHECK(Last(\"HAS_PED_GOT_WEAPON\")->args[2] == trainer::kWeapons[1].hash);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == 0);",
+            "    fx.Frame();",
+            "    const Call* first = Last(\"_GIVE_WEAPON_COLLECTION_TO_PED\");",
+            "    CHECK(first && first->args[2] == 0xAFEF2A99u);",
+            "    fx.Frame(4999);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == 1);",
+            "    fx.Frame(1);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == 2);",
+            "    g_results[H(\"HAS_PED_GOT_WEAPON\")] = {1};",
+            "    fx.Frame(5000);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == 2);",
+            "    CHECK(g_log.back().find(\"selected weapon found\") != std::string::npos);",
+            "    CHECK(fx.t.Activate(\"weapon.give\"));",
+            "    fx.Frame();",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == 2);  // already held",
+            "    CHECK(Count(\"VI_GIVE_ITEM_TO_PED_ASYNC\") == 0);",
+            "}",
+            "",
+            "void TestLargestLoadoutAndCancellation() {",
+            "    Fixture fx;",
+            "    CHECK(fx.t.Find(\"weapon.giveall\") == fx.t.Find(\"weapon.bestcollection\"));",
+            "    CHECK(fx.t.Activate(\"weapon.giveall\"));",
+            "    fx.Frame();",
+            "    g_results[H(\"HAS_PED_GOT_WEAPON\")] = {1};",
+            "    fx.Frame(5000);",
+            "    g_results[H(\"HAS_PED_GOT_WEAPON\")] = {0};",
+            "    for (std::size_t i = 0; i < std::size(trainer::kWeaponCollections); ++i) fx.Frame(5000);",
+            "    const Call* best = Last(\"_GIVE_WEAPON_COLLECTION_TO_PED\");",
+            "    CHECK(best && best->args[2] == 0xAFEF2A99u);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == static_cast<int>(std::size(trainer::kWeaponCollections)));",
+            "    CHECK(fx.t.Activate(\"weapon.bestcollection\"));",
+            "    fx.Frame();",
+            "    const int applied = Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\");",
+            "    CHECK(fx.t.Activate(\"weapon.cancelcollection\"));",
+            "    fx.Frame(5000);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == applied);",
+            "    CHECK(fx.t.Activate(\"weapon.bestcollection\"));",
+            "    fx.Frame();",
+            "    g_results[H(\"PLAYER_PED_ID\")] = {0, 0};",
+            "    fx.Frame(5000);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == applied + 1);",
+            "    CHECK(Count(\"VI_GIVE_ITEM_TO_PED_ASYNC\") == 0);",
+            "}",
+            "",
+            "void TestUnchangedLoadoutIsNotReapplied() {",
+            "    Fixture fx;",
+            "    g_results[H(\"HAS_PED_GOT_WEAPON\")] = {1};",
+            "    CHECK(fx.t.Activate(\"weapon.bestcollection\"));",
+            "    fx.Frame();",
+            "    for (std::size_t i = 0; i < std::size(trainer::kWeaponCollections); ++i) fx.Frame(5000);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == static_cast<int>(std::size(trainer::kWeaponCollections)) - 1);",
+            "    CHECK(g_log.back().find(\"no tested loadout produced a verified grant\") != std::string::npos);",
+            "}",
+            "",
+            "void TestSameCountDifferentWeapons() {",
+            "    Fixture fx;",
+            "    g_onlyWeapon = trainer::kWeapons[1].hash;",
+            "    CHECK(fx.t.Activate(\"weapon.bestcollection\"));",
+            "    fx.Frame();",
+            "    g_onlyWeapon = trainer::kWeapons[2].hash;",
+            "    for (std::size_t i = 0; i < std::size(trainer::kWeaponCollections); ++i) fx.Frame(5000);",
+            "    CHECK(Count(\"_GIVE_WEAPON_COLLECTION_TO_PED\") == static_cast<int>(std::size(trainer::kWeaponCollections)));",
+            "    CHECK(g_log.back().find(\"verified weapon gain\") != std::string::npos);",
+            "}",
+            "",
+            "void TestEquipWeaponLabelsAndHashes() {",
+            "    Fixture fx;",
+            "    auto* equip = fx.t.Find(\"weapon.equip\");",
+            "    CHECK(equip && equip->options.size() == std::size(trainer::kWeapons));",
+            "    if (!equip || equip->options.size() != std::size(trainer::kWeapons)) return;",
+            "    for (std::size_t i = 0; i < equip->options.size(); ++i) {",
+            "        equip->i = static_cast<int>(i);",
+            "        CHECK(fx.t.Activate(*equip));",
+            "        const Call* call = Last(\"SET_CURRENT_PED_WEAPON\");",
+            "        CHECK(call && call->args[2] == trainer::kWeapons[i].hash);",
+            "        if (trainer::kWeapons[i].hash == 0x6AF53031u)",
+            "            CHECK(equip->options[i] == \"Unknown weapon 0x6AF53031\");",
+            "    }",
+            "    CHECK(equip->options[0] == \"Unarmed\" && trainer::kWeapons[0].hash == 0x5595784Fu);",
+            "    CHECK(equip->options[1] == \"Klose K17\");",
             "}",
             "",
             "void TestRestrictedWeaponControls() {",
@@ -614,6 +1083,62 @@
           ]
         },
         {
+          "index": 326,
+          "remove": 0,
+          "insert": [
+            "void TestVehicleSearch() {",
+            "    Fixture fx;",
+            "    namespace ui = shvi::ui;",
+            "    fx.t.SetModelList({\"Adder  0x0102030405060708\", \"Sultan RS  0x1102030405060708\",",
+            "                       \"Sultan Classic  0x1102030405060709\", \"0x080000000000DEAD\"});",
+            "    ui::Menu menu(\"VI TRAINER\");",
+            "    fx.t.BuildMenu(menu);",
+            "    menu.RestorePath({3, 1});",
+            "    const auto& spawn = menu.Current().Items();",
+            "    const auto search = std::find_if(spawn.begin(), spawn.end(), [](const ui::Item& item) {",
+            "        return item.label == \"Search vehicles\";",
+            "    });",
+            "    CHECK(search != spawn.end());",
+            "    if (search == spawn.end()) return;",
+            "    menu.RestorePath({3, static_cast<int>(search - spawn.begin())});",
+            "    menu.SetOpen(true);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Return);",
+            "    CHECK(fx.t.IsVehicleSearchOpen(menu) && menu.Current().Items().size() == 4);",
+            "    fx.t.HandleMenuKey(menu, 'S');",
+            "    CHECK(menu.Current().SearchBar() == \"Search: S\");",
+            "    CHECK(menu.Current().Items().size() == 2);",
+            "    fx.t.HandleMenuKey(menu, 'X');",
+            "    CHECK(menu.Current().Items()[0].label == \"No matching vehicles\");",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Back);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Down);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Return);",
+            "    CHECK(!fx.t.IsVehicleSearchOpen(menu));",
+            "    CHECK(fx.t.Find(\"spawn.model\")->i == 2);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Return);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Back);",
+            "    for (char key : std::string(\"0X080000000000DEAD\")) fx.t.HandleMenuKey(menu, key);",
+            "    CHECK(menu.Current().Items().size() == 1 && menu.Current().Items()[0].label.find(\"Unknown vehicle\") == 0);",
+            "    fx.t.HandleMenuKey(menu, ui::vk::Return);",
+            "    CHECK(fx.t.Find(\"spawn.model\")->i == 3);",
+            "}",
+            ""
+          ]
+        },
+        {
+          "index": 347,
+          "remove": 2,
+          "insert": [
+            "    // Vehicle creation still requires its hosted opt-in. The weapon rows use collections."
+          ]
+        },
+        {
+          "index": 350,
+          "remove": 1,
+          "insert": [
+            "    for (const char* id : {\"spawn.vehicle\", \"spawn.vehiclecopy\"}) {"
+          ]
+        },
+        {
           "index": 429,
           "remove": 1,
           "insert": [
@@ -624,10 +1149,11 @@
         },
         {
           "index": 440,
-          "remove": 2,
+          "remove": 3,
           "insert": [
             "    CHECK(!fx.t.Find(\"spawn.vehicle\")->blocked && !fx.t.Find(\"spawn.vehicle\")->experimental);",
-            "    CHECK(!fx.t.Find(\"spawn.vehiclecopy\")->blocked && !fx.t.Find(\"spawn.vehiclecopy\")->experimental);"
+            "    CHECK(!fx.t.Find(\"spawn.vehiclecopy\")->blocked && !fx.t.Find(\"spawn.vehiclecopy\")->experimental);",
+            "    CHECK(!fx.t.Find(\"weapon.give\")->blocked && !fx.t.Find(\"weapon.giveall\")->blocked);"
           ]
         },
         {
@@ -642,6 +1168,12 @@
           "index": 475,
           "remove": 0,
           "insert": [
+            "    TestWeaponCollectionLabelsAndHashes();",
+            "    TestLoadoutForSelectedWeapon();",
+            "    TestLargestLoadoutAndCancellation();",
+            "    TestUnchangedLoadoutIsNotReapplied();",
+            "    TestSameCountDifferentWeapons();",
+            "    TestEquipWeaponLabelsAndHashes();",
             "    TestRestrictedWeaponControls();"
           ]
         },
@@ -651,6 +1183,168 @@
           "insert": [
             "    TestWaypointMenuSelection();",
             "    TestWaypointCancellation();"
+          ]
+        },
+        {
+          "index": 484,
+          "remove": 0,
+          "insert": [
+            "    TestVehicleSearch();"
+          ]
+        }
+      ]
+    },
+    "samples/trainer/trainer_data.inc": {
+      "before": "c1c7ea1c8d507d6d5944526e807df02ff048dca24398355371a281165ba874b0",
+      "after": "78742d8d1ee52651bde6f75938c0eeb360d4dbeb391e90c42ac33281b39ecc6b",
+      "edits": [
+        {
+          "index": 21,
+          "remove": 0,
+          "insert": [
+            "// Equip menu labels matched to the original weapon spec hashes.",
+            "// Reference: SaveRift GTA VI weapon catalog (GTA.ZONE); hash cross-check: NotHGM GTA VI hash database."
+          ]
+        },
+        {
+          "index": 22,
+          "remove": 46,
+          "insert": [
+            "    {0x5595784Fu, \"Unarmed\", 296},",
+            "    {0x5875B5DCu, \"Klose K17\", 76},",
+            "    {0x9C7767FEu, \"Arras Bullhead\", 45},",
+            "    {0x9F8BDBF9u, \"Searchlight\", 42},",
+            "    {0x9B877501u, \"Vom Feuer VF5\", 39},",
+            "    {0x298D4E30u, \"Duke 556\", 36},",
+            "    {0xEBA4BBDEu, \"Flashlight\", 35},",
+            "    {0xD17E2826u, \"Metal Detector\", 26},",
+            "    {0x74FBF8D2u, \"Mini-Golf Putter\", 21},",
+            "    {0x0555971Du, \"Spray Chemicals\", 18},",
+            "    {0xF238661Cu, \"Fortune & Son Moreland 850\", 15},",
+            "    {0x5AAE9333u, \"Machine Gun\", 14},",
+            "    {0x13A8DC79u, \"Fortune & Son Laird 350\", 13},",
+            "    {0x25EAE03Cu, \"Sticky Bomb\", 13},",
+            "    {0x59AF43D5u, \"Spray\", 13},",
+            "    {0xF591E1D5u, \"Coil Shocker\", 12},",
+            "    {0x0208AC5Fu, \"Golf Driver\", 9},",
+            "    {0x1D1EABBBu, \"Golf Putter\", 9},",
+            "    {0x2B14D923u, \"Golf Iron\", 9},",
+            "    {0x6D3C24F6u, \"Golf Wedge\", 9},",
+            "    {0xD39BACD9u, \"Crowbar\", 7},",
+            "    {0xE9578D10u, \"Brass Knuckles\", 7},",
+            "    {0x241C85A2u, \"Wortham W-10\", 6},",
+            "    {0x517AB3F0u, \"Molotov\", 6},",
+            "    {0x25DCBACCu, \"Pool Cue\", 5},",
+            "    {0x5DD5E66Du, \"Kozlov KZ-59\", 5},",
+            "    {0xA0F6D6A7u, \"Scorpio Nipper .38\", 5},",
+            "    {0x362C337Eu, \"Girardi ES9\", 4},",
+            "    {0x6EE185ACu, \"Mason & Keen Longshot\", 4},",
+            "    {0xA120AF7Bu, \"High-Tech Binoculars\", 4},",
+            "    {0xA6023444u, \"Camera\", 4},",
+            "    {0xF6F083A9u, \"Fairview FF-50\", 4},",
+            "    {0x163B0DF6u, \"Tank Cannon\", 3},",
+            "    {0x29E48687u, \"Baseball Bat\", 3},",
+            "    {0x2F824957u, \"Fairview FF-SR\", 3},",
+            "    {0x4E585B87u, \"Missiles\", 3},",
+            "    {0x6B992EEEu, \"Knife\", 3},",
+            "    {0x85E41350u, \"Manure Spray\", 3},",
+            "    {0xCECD88ABu, \"Arras Flasher\", 3},",
+            "    {0x1F1A340Cu, \"Fillet Knife\", 2},",
+            "    {0x817F229Bu, \"Zhang Wu Type 9\", 2},",
+            "    {0x42A2194Au, \"Schlamm DW-9\", 1},",
+            "    {0x6AF53031u, \"Unknown weapon 0x6AF53031\", 1},",
+            "    {0x82ACE2D4u, \"Flash Grenade\", 1},",
+            "    {0xC24E18BFu, \"Frag Grenade\", 1},",
+            "    {0xF2FB85F4u, \"Goodwin LMG 6\", 1},"
+          ]
+        },
+        {
+          "index": 184,
+          "remove": 0,
+          "insert": [
+            "// Display labels matched to collection tokens in NotHGM's GTA VI hash database."
+          ]
+        },
+        {
+          "index": 185,
+          "remove": 25,
+          "insert": [
+            "    {0x066532DDu, \"Loadout (type)\", 589},",
+            "    {0xAFEF2A99u, \"Default Loadout\", 224},",
+            "    {0x8DB35C42u, \"Mission Pistol\", 32},",
+            "    {0xADBC0C67u, \"Police Officer\", 25},",
+            "    {0x9D5558E1u, \"Fists or Knife\", 18},",
+            "    {0x34C4B39Fu, \"Mission Pistol (Unequipped)\", 14},",
+            "    {0x8085641Cu, \"Kingfisher - One-Handed\", 13},",
+            "    {0xF2B974F6u, \"SWAT\", 12},",
+            "    {0x3B8F078Au, \"Melee\", 11},",
+            "    {0x9311DED4u, \"Pistol (Chance of Knife)\", 11},",
+            "    {0x836BDE17u, \"Kolt - One-Handed\", 10},",
+            "    {0x6741638Eu, \"Guardia - One-Handed (Equipped)\", 8},",
+            "    {0xA44FE437u, \"Final Chapter Pistol\", 8},",
+            "    {0x514C6E15u, \"Kingfisher - Two-Handed (Equipped)\", 6},",
+            "    {0xAD8484F0u, \"Criminal\", 6},",
+            "    {0xF522A594u, \"Guardia - One-Handed\", 6},",
+            "    {0x1C4D8EFBu, \"PLN Date - Two-Handed\", 5},",
+            "    {0x70485B49u, \"Deputy Armoury\", 5},",
+            "    {0x73AE481Au, \"Raina (Tail Mission)\", 5},",
+            "    {0x42602354u, \"Kolt - Two-Handed Auto (Equipped)\", 4},",
+            "    {0xA0C88F2Du, \"Kordell Magnum\", 4},",
+            "    {0xB7180766u, \"Mission Assault\", 4},",
+            "    {0xD7708FADu, \"Bodybuilder Pistol\", 4},",
+            "    {0xEDB7C986u, \"PTT - One-Handed\", 4},",
+            "    {0x0CA721B8u, \"Guardia Guard - Two-Handed (Equipped)\", 3},"
+          ]
+        },
+        {
+          "index": 211,
+          "remove": 5,
+          "insert": [
+            "    {0xA56B09F2u, \"Discard\", 2},",
+            "    {0xF739D07Eu, \"Unknown collection 0xF739D07E\", 2},",
+            "    {0x8C646009u, \"Dropped\", 1},",
+            "    {0x931119C0u, \"Given\", 1},",
+            "    {0xE4DF46D5u, \"Default\", 1},"
+          ]
+        }
+      ]
+    },
+    "sdk/include/shvi/ui.hpp": {
+      "before": "46d2aa7a493d0c88ffd50d28e830d0c94bf93873b664ac0aff038cf99cf9c32a",
+      "after": "c02bcd4d3ed4dff1b4b65d10a22d45d28c604b421a8c0f8b8fc7f67e25ebf947",
+      "edits": [
+        {
+          "index": 161,
+          "remove": 0,
+          "insert": [
+            "    void ClearItems() { items_.clear(); }",
+            "    void SetSearchBar(std::string text) { searchBar_ = std::move(text); }",
+            "    const std::string& SearchBar() const { return searchBar_; }"
+          ]
+        },
+        {
+          "index": 248,
+          "remove": 1,
+          "insert": [
+            "    std::string title_, searchBar_;"
+          ]
+        },
+        {
+          "index": 293,
+          "remove": 0,
+          "insert": [
+            "    void ResetCursor() {",
+            "        stack_.back().cursor = 0;",
+            "        stack_.back().top = 0;",
+            "    }"
+          ]
+        },
+        {
+          "index": 412,
+          "remove": 1,
+          "insert": [
+            "        const std::string where = !p.SearchBar().empty() ? p.SearchBar()",
+            "                                : stack_.size() > 1 || st.rootCaption.empty() ? Breadcrumb() : st.rootCaption;"
           ]
         }
       ]
