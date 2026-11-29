@@ -8,9 +8,15 @@ A Windows x64 Story Mode trainer integration for VIctory forks that support the 
 - Vehicle spawning uses the pinned core's vehicle-specific script wrapper. Enable it for a session with `SHVI_EXPERIMENTAL_VEHICLE=1`. The trainer accepts one pending spawn request at a time.
 - The locally generated catalog supplies 197 readable model names. The spawner still uses each model's full 64-bit key. Unknown vehicles show a short ID, and your existing `trainer_models.txt` is retained.
 - Experimental Mode starts On. It can be turned off in Settings. Actions marked Blocked remain blocked.
-- Teleport actions log their names for crash diagnosis. Long-distance teleports use the engine streaming path on foot. Nearby waypoints with missing elevation request safe ground. A distant waypoint without a height requires the X Y Z action with a known elevation.
+- **To map waypoint** uses a queued destination load and an engine safe-ground check before moving the player. It is experimental and works on foot. Select it from **F4 > Teleport**. A valid selection closes the menu automatically, and the 15-second timer starts when the destination begins loading. The trainer log distinguishes a scene load timeout from a loaded scene with no safe ground.
 
-The vehicle spawner was confirmed in the local hosted build. The model catalog, Experimental Mode default and waypoint branches passed trainer logic tests. The latest waypoint safeguard still needs in-game verification.
+The vehicle spawner was confirmed in the local hosted build. Trainer logic tests cover the waypoint queue, successful and invalid ground checks, cancellation and cleanup. The new waypoint path has not been tested in-game.
+
+## Restricted weapon controls (experimental)
+
+In offline Story Mode, open **F4 > Weapons > Allow restricted weapon controls** and close the trainer menu. The toggle starts Off and the trainer reapplies the four control actions while the local player is on foot and the trainer menu is closed. Turn it Off to stop applying the override. The feature is subject to the existing Experimental Mode setting and native availability checks.
+
+This targets locks on weapon wheel, quick equip, aim and fire inputs. It leaves NPC invulnerability and mission logic alone. Test it at the specific area or with the NPC that originally blocked you. Gameplay has not been verified.
 
 ## Build the trainer locally
 

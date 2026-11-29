@@ -3,7 +3,7 @@
   "files": {
     "samples/trainer/trainer.hpp": {
       "before": "5c9dd5b56a55a5d4b94aa877449daa31f5a350638bfedaf41e1bc71998c1ade1",
-      "after": "0a4330626ee5f4ade9becfbc308d3c588c2ffe15d2e3567e988a4f0bf2a98531",
+      "after": "9c4b7046329c8f9e053431faae72831d0a1441e8154818ec79767bf0db753453",
       "edits": [
         {
           "index": 13,
@@ -16,7 +16,15 @@
           "index": 29,
           "remove": 0,
           "insert": [
+            "#include <limits>",
             "#include <optional>"
+          ]
+        },
+        {
+          "index": 185,
+          "remove": 0,
+          "insert": [
+            "    bool menuOpen = false;"
           ]
         },
         {
@@ -27,10 +35,47 @@
           ]
         },
         {
+          "index": 299,
+          "remove": 1,
+          "insert": [
+            "    void Tick(bool menuOpen = false) {",
+            "        ctx_.menuOpen = menuOpen;"
+          ]
+        },
+        {
+          "index": 312,
+          "remove": 0,
+          "insert": [
+            "        StepWaypoint();"
+          ]
+        },
+        {
           "index": 340,
           "remove": 0,
           "insert": [
             "        if (f.cat == Category::Teleport && f.kind == Kind::Action) Log(\"trainer: teleport action \" + f.id);"
+          ]
+        },
+        {
+          "index": 374,
+          "remove": 1,
+          "insert": [
+            "                                     \"weapon.giveall\", \"weapon.drop\", \"weapon.hide\", \"weapon.keepdrop\", \"weapon.allowinputs\"}},"
+          ]
+        },
+        {
+          "index": 478,
+          "remove": 1,
+          "insert": [
+            "                case Kind::Action:",
+            "                    p.Button(f.label, [this, fp, &menu] {",
+            "                        if (Activate(*fp) && fp->id == \"tp.waypoint\" && waypoint_",
+            "                            && waypoint_->phase == WaypointPhase::Pending) {",
+            "                            menu.SetOpen(false);",
+            "                            Log(\"trainer: waypoint selected; closed the trainer menu\");",
+            "                        }",
+            "                    });",
+            "                    break;"
           ]
         },
         {
@@ -41,6 +86,109 @@
             "",
             "    static bool FinitePosition(const Vec3& p) {",
             "        return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);",
+            "    }",
+            "",
+            "    enum class WaypointPhase { Pending, Loading, Arrived };",
+            "    struct WaypointRequest {",
+            "        Ref player;",
+            "        Vec3 destination;",
+            "        WaypointPhase phase = WaypointPhase::Pending;",
+            "        std::uint32_t since = 0;",
+            "        std::uint32_t lastProbe = 0;",
+            "        bool sceneLoaded = false;",
+            "    };",
+            "",
+            "    void EndWaypoint(const char* message) {",
+            "        if (!waypoint_) return;",
+            "        const bool ownsScene = waypoint_->phase != WaypointPhase::Pending;",
+            "        waypoint_.reset();",
+            "        if (ownsScene && exists_(\"NEW_LOAD_SCENE_STOP\")) A::NEW_LOAD_SCENE_STOP();",
+            "        Log(message);",
+            "    }",
+            "",
+            "    void QueueWaypoint(const Ctx& c) {",
+            "        if (waypoint_) {",
+            "            Log(\"trainer: a waypoint teleport is already pending\");",
+            "            return;",
+            "        }",
+            "        if (c.inVehicle || A::IS_PLAYER_TELEPORT_ACTIVE()) {",
+            "            Log(\"trainer: waypoint requires the player on foot with no active teleport\");",
+            "            return;",
+            "        }",
+            "        if (!A::IS_WAYPOINT_ACTIVE()) {",
+            "            Log(\"trainer: no waypoint set\");",
+            "            return;",
+            "        }",
+            "        const Vec3 marker = A::_GET_WAYPOINT_COORDS();",
+            "        const Vec3 player = A::GET_ENTITY_COORDS(c.ped, true);",
+            "        if (!FinitePosition(marker) || !FinitePosition(player) || (marker.x == 0.0f && marker.y == 0.0f)) {",
+            "            Log(\"trainer: waypoint returned no valid position\");",
+            "            return;",
+            "        }",
+            "        waypoint_ = WaypointRequest{c.ped, V(marker.x, marker.y, marker.z != 0.0f ? marker.z : player.z),",
+            "                                    WaypointPhase::Pending, c.nowMs, c.nowMs};",
+            "        Log(\"trainer: waypoint queued\");",
+            "    }",
+            "",
+            "    void StepWaypoint() {",
+            "        if (!waypoint_) return;",
+            "        auto& move = *waypoint_;",
+            "        const std::uint32_t now = ctx_.nowMs;",
+            "        if (move.phase == WaypointPhase::Arrived) {",
+            "            if (now - move.since >= 1000) EndWaypoint(\"trainer: waypoint streaming released\");",
+            "            return;",
+            "        }",
+            "",
+            "        const Feature* feature = Find(\"tp.waypoint\");",
+            "        if (!feature || !Usable(*feature) || !Same(move.player, ctx_.ped) || ctx_.inVehicle) {",
+            "            EndWaypoint(\"trainer: waypoint canceled after a player or trainer state change\");",
+            "            return;",
+            "        }",
+            "        if (move.phase == WaypointPhase::Loading && now - move.since >= 15000) {",
+            "            EndWaypoint(move.sceneLoaded ? \"trainer: waypoint scene loaded but no safe ground was found\"",
+            "                                         : \"trainer: waypoint timed out waiting for the destination scene\");",
+            "            return;",
+            "        }",
+            "        if (ctx_.menuOpen || now - move.lastProbe < 200) return;",
+            "        move.lastProbe = now;",
+            "        if (!A::IS_WAYPOINT_ACTIVE() || A::IS_PLAYER_TELEPORT_ACTIVE()) {",
+            "            EndWaypoint(\"trainer: waypoint canceled because the marker was cleared or a teleport started\");",
+            "            return;",
+            "        }",
+            "        if (move.phase == WaypointPhase::Pending) {",
+            "            if (A::IS_LOAD_SCENE_ACTIVE() || !A::NEW_LOAD_SCENE_START_SPHERE(move.destination, 128.0f, 0)) {",
+            "                EndWaypoint(\"trainer: waypoint could not start its destination scene\");",
+            "                return;",
+            "            }",
+            "            move.phase = WaypointPhase::Loading;",
+            "            move.since = now;",
+            "            A::REQUEST_COLLISION_AT_COORD(move.destination);",
+            "            Log(\"trainer: waypoint loading destination\");",
+            "            return;",
+            "        }",
+            "",
+            "        A::REQUEST_COLLISION_AT_COORD(move.destination);",
+            "        if (!A::IS_LOAD_SCENE_LOADED()) return;",
+            "        if (!move.sceneLoaded) {",
+            "            move.sceneLoaded = true;",
+            "            Log(\"trainer: waypoint scene loaded; resolving safe ground\");",
+            "        }",
+            "        const Vec3 marker = A::_GET_WAYPOINT_COORDS();",
+            "        if (!FinitePosition(marker) || std::abs(marker.x - move.destination.x) > 0.5f",
+            "            || std::abs(marker.y - move.destination.y) > 0.5f) {",
+            "            EndWaypoint(\"trainer: waypoint changed while the destination was loading\");",
+            "            return;",
+            "        }",
+            "        const float missing = std::numeric_limits<float>::quiet_NaN();",
+            "        Vec3 ground = V(missing, missing, missing);",
+            "        if (!A::GET_SAFE_COORD_FOR_PED(move.destination, true, shvi_p2u(&ground), 0) || !FinitePosition(ground)) return;",
+            "        const float dx = ground.x - move.destination.x, dy = ground.y - move.destination.y;",
+            "        if (dx * dx + dy * dy > 25.0f * 25.0f) return;",
+            "",
+            "        Log(\"trainer: waypoint destination ready; moving to safe ground\");",
+            "        MoveTo(ctx_, ground);",
+            "        move.phase = WaypointPhase::Arrived;",
+            "        move.since = now;",
             "    }",
             "",
             "    void StreamTeleport(const Ctx& c, const Vec3& p, std::optional<float> heading = std::nullopt) {",
@@ -109,6 +257,21 @@
           ]
         },
         {
+          "index": 1148,
+          "remove": 0,
+          "insert": [
+            "        Toggle(C::Weapons, \"weapon.allowinputs\", \"Allow restricted weapon controls\", {\"ENABLE_CONTROL_ACTION\"}, Hold::Frame,",
+            "               [](Ctx& c, Feature& f) {",
+            "                   if (!f.on || c.menuOpen || c.inVehicle) return;",
+            "                   static const std::uint32_t actions[] = {",
+            "                       HashName32(\"INPUT_OPEN_WHEEL_MENU\"), HashName32(\"INPUT_QUICK_EQUIP_ITEM\"),",
+            "                       HashName32(\"INPUT_AIM\"), HashName32(\"INPUT_ATTACK\"),",
+            "                   };",
+            "                   for (auto action : actions) A::ENABLE_CONTROL_ACTION(0, action, false);",
+            "               }).guess = true;"
+          ]
+        },
+        {
           "index": 1358,
           "remove": 1,
           "insert": [
@@ -131,43 +294,18 @@
           ]
         },
         {
-          "index": 1475,
-          "remove": 1,
+          "index": 1474,
+          "remove": 8,
           "insert": [
-            "               [this](Ctx& c, Feature&) {"
-          ]
-        },
-        {
-          "index": 1478,
-          "remove": 2,
-          "insert": [
-            "                   if (!FinitePosition(w) || (w.x == 0.0f && w.y == 0.0f && w.z == 0.0f)) {",
-            "                       Log(\"trainer: waypoint returned no valid position\");",
-            "                       return;",
-            "                   }",
-            "                   if (w.z != 0.0f) {",
-            "                       TeleportTo(c, w);",
-            "                       return;",
-            "                   }",
-            "                   const Vec3 me = A::GET_ENTITY_COORDS(c.Target(), true);",
-            "                   const float dx = w.x - me.x, dy = w.y - me.y;",
-            "                   if (c.inVehicle || !FinitePosition(me) || dx * dx + dy * dy > kLocalDistance * kLocalDistance",
-            "                       || !exists_(\"GET_SAFE_COORD_FOR_PED\")) {",
-            "                       Log(\"trainer: waypoint has no destination height; use X Y Z with a known height or try a nearby waypoint on foot\");",
-            "                       return;",
-            "                   }",
-            "                   Vec3 ground{};",
-            "                   if (!A::GET_SAFE_COORD_FOR_PED(V(w.x, w.y, me.z), true, shvi_p2u(&ground), 0)",
-            "                       || !FinitePosition(ground)) {",
-            "                       Log(\"trainer: could not resolve a safe ground position for this waypoint\");",
-            "                       return;",
-            "                   }",
-            "                   const float driftX = ground.x - w.x, driftY = ground.y - w.y;",
-            "                   if (driftX * driftX + driftY * driftY > 25.0f * 25.0f) {",
-            "                       Log(\"trainer: safe ground is too far from the waypoint\");",
-            "                       return;",
-            "                   }",
-            "                   TeleportTo(c, ground);"
+            "        Action(C::Teleport, \"tp.waypoint\", \"To map waypoint\",",
+            "               {\"IS_WAYPOINT_ACTIVE\", \"_GET_WAYPOINT_COORDS\", \"GET_ENTITY_COORDS\", \"IS_PLAYER_TELEPORT_ACTIVE\",",
+            "                \"IS_LOAD_SCENE_ACTIVE\", \"NEW_LOAD_SCENE_START_SPHERE\", \"IS_LOAD_SCENE_LOADED\", \"NEW_LOAD_SCENE_STOP\",",
+            "                \"REQUEST_COLLISION_AT_COORD\", \"GET_SAFE_COORD_FOR_PED\", \"SET_ENTITY_COORDS\"},",
+            "               [this](Ctx& c, Feature&) { QueueWaypoint(c); }).guess = true;",
+            "        Action(C::Teleport, \"tp.clearwaypoint\", \"Remove map waypoint\", {\"SET_WAYPOINT_OFF\"}, [this](Ctx&, Feature&) {",
+            "            EndWaypoint(\"trainer: waypoint cleared\");",
+            "            A::SET_WAYPOINT_OFF();",
+            "        });"
           ]
         },
         {
@@ -246,12 +384,19 @@
             "            models_.push_back(key);",
             "            m->options.push_back(ModelLabel(e));"
           ]
+        },
+        {
+          "index": 1959,
+          "remove": 0,
+          "insert": [
+            "    std::optional<WaypointRequest> waypoint_;"
+          ]
         }
       ]
     },
     "samples/trainer/trainer_main.cpp": {
       "before": "538a2967564caad85bc6b9571c3afc90f9f5324edf6306676d28cdfa220d00f9",
-      "after": "49c7dd516ab9df12a5fcc8842d9e940c0d8bfb85a9ad560a447ed6b91a0284e5",
+      "after": "c1bca7dff07b46a1389020143d9522408f27c43064ad2dce45c09a4ee9da306b",
       "edits": [
         {
           "index": 179,
@@ -269,68 +414,203 @@
             "                if (!line.empty()) models.push_back(line);",
             "            }"
           ]
+        },
+        {
+          "index": 229,
+          "remove": 1,
+          "insert": [
+            "        t.Tick(menu->IsOpen());"
+          ]
         }
       ]
     },
     "tests/trainer_tests.cpp": {
       "before": "880c0e98b111cc34a1be9b22da919d736d62a701c4d5a572818644ca185542e7",
-      "after": "e3e50bbe559a12f94d8aa61c1bd4cc217ca6d7e03ae47650ca360a4472eb3690",
+      "after": "3f0e8603d832a9c9b5412efdd436f2c71484e9dc1eee4cc1b804069d09ffc633",
       "edits": [
+        {
+          "index": 28,
+          "remove": 0,
+          "insert": [
+            "std::optional<trainer::Vec3> g_safeGround;"
+          ]
+        },
         {
           "index": 37,
           "remove": 0,
           "insert": [
-            "    if (g_hash == H(\"GET_SAFE_COORD_FOR_PED\") && g_ret[0] && g_args.size() == 5) {",
+            "    if (g_hash == H(\"GET_SAFE_COORD_FOR_PED\") && g_ret[0] && g_args.size() == 5 && g_safeGround) {",
             "        auto* position = reinterpret_cast<trainer::Vec3*>(static_cast<std::uintptr_t>(g_args[3]));",
-            "        *position = {10.0f, -20.0f, 37.0f, 0.0f};",
+            "        *position = *g_safeGround;",
             "    }"
           ]
         },
         {
-          "index": 255,
+          "index": 85,
           "remove": 0,
           "insert": [
-            "    CHECK(trainer::Settings{}.allowExperimental);",
-            "    CHECK(!trainer::Settings{}.runBlocked);"
+            "    g_safeGround.reset();"
           ]
         },
         {
-          "index": 260,
+          "index": 168,
+          "remove": 0,
+          "insert": [
+            "}",
+            "",
+            "void TestRestrictedWeaponControls() {",
+            "    Fixture fx(true, false);",
+            "    auto* feature = fx.t.Find(\"weapon.allowinputs\");",
+            "    CHECK(feature && feature->available && feature->experimental && !feature->on);",
+            "    CHECK(!fx.t.Set(\"weapon.allowinputs\", true));",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 0);",
+            "    fx.t.settings.allowExperimental = true;",
+            "    CHECK(fx.t.Set(\"weapon.allowinputs\", true));",
+            "    const std::vector<std::uint64_t> expected{",
+            "        trainer::HashName32(\"INPUT_OPEN_WHEEL_MENU\"), trainer::HashName32(\"INPUT_QUICK_EQUIP_ITEM\"),",
+            "        0xF84FA74Fu, 0x07CE1E61u,",
+            "    };",
+            "    std::vector<std::uint64_t> actions;",
+            "    for (const Call& call : g_calls) {",
+            "        if (call.hash != H(\"ENABLE_CONTROL_ACTION\")) continue;",
+            "        CHECK(call.args.size() == 3);",
+            "        CHECK(call.args.front() == 0 && call.args.back() == 0);",
+            "        actions.push_back(call.args[1]);",
+            "    }",
+            "    CHECK(actions == expected);",
+            "    fx.t.Tick(true);",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 4);",
+            "    fx.Frame();",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 8);",
+            "    g_results[H(\"GET_VEHICLE_PED_IS_USING\")] = {kVeh.lo, kVeh.hi};",
+            "    fx.Frame();",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 8);",
+            "    g_results[H(\"GET_VEHICLE_PED_IS_USING\")].clear();",
+            "    fx.Frame();",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 12);",
+            "    CHECK(fx.t.Set(\"weapon.allowinputs\", false));",
+            "    fx.Frame();",
+            "    CHECK(Count(\"ENABLE_CONTROL_ACTION\") == 12);",
+            "    g_bound.erase(H(\"ENABLE_CONTROL_ACTION\"));",
+            "    fx.t.Refresh();",
+            "    CHECK(!fx.t.Set(\"weapon.allowinputs\", true));"
+          ]
+        },
+        {
+          "index": 254,
+          "remove": 0,
+          "insert": [
+            "void SetWaypointFixture() {",
+            "    g_results[H(\"IS_WAYPOINT_ACTIVE\")] = {1};",
+            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(500.0f, -800.0f), F(0.0f)};",
+            "    g_results[H(\"GET_ENTITY_COORDS\")] = {PackXY(1.0f, 2.0f), F(44.0f)};",
+            "    g_results[H(\"NEW_LOAD_SCENE_START_SPHERE\")] = {1};",
+            "}",
+            ""
+          ]
+        },
+        {
+          "index": 256,
           "remove": 1,
           "insert": [
-            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(10.0f, -20.0f), F(0.0f)};"
+            "    CHECK(!fx.t.Find(\"tp.waypoint\")->blocked);",
+            "    CHECK(fx.t.Activate(\"tp.waypoint\"));  // no marker",
+            "    fx.Frame(250);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 0);",
+            "    SetWaypointFixture();",
+            "    CHECK(fx.t.Activate(\"tp.waypoint\"));",
+            "    fx.now += 16000;",
+            "    fx.t.Tick(true);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 0);  // menu wait consumes no load time",
+            "    fx.Frame();",
+            "    const Call* request = Last(\"NEW_LOAD_SCENE_START_SPHERE\");",
+            "    CHECK(request && request->args[0] == PackXY(500.0f, -800.0f) && request->args[1] == F(44.0f));",
+            "    CHECK(Count(\"GET_SAFE_COORD_FOR_PED\") == 0 && Count(\"SET_ENTITY_COORDS\") == 0);"
+          ]
+        },
+        {
+          "index": 258,
+          "remove": 0,
+          "insert": [
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 1);",
+            "    CHECK(Count(\"GET_SAFE_COORD_FOR_PED\") == 0 && Count(\"SET_ENTITY_COORDS\") == 0);",
+            "",
+            "    g_results[H(\"IS_LOAD_SCENE_LOADED\")] = {1};",
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"GET_SAFE_COORD_FOR_PED\") == 1 && Count(\"SET_ENTITY_COORDS\") == 0);",
+            "    g_results[H(\"GET_SAFE_COORD_FOR_PED\")] = {1};",
+            "    fx.Frame(200);  // success status with no written output"
+          ]
+        },
+        {
+          "index": 259,
+          "remove": 3,
+          "insert": [
+            "    g_safeGround = trainer::V(550.0f, -800.0f, 30.0f);",
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 0);",
+            "    g_safeGround = trainer::V(503.0f, -800.0f, 30.0f);",
+            "    fx.Frame(200);",
+            "    const Call* move = Last(\"SET_ENTITY_COORDS\");",
+            "    CHECK(move && move->args[2] == PackXY(503.0f, -800.0f) && move->args[3] == F(30.0f));",
+            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 0);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 0);",
+            "    fx.Frame(1000);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 1);",
+            "}",
+            "",
+            "void TestWaypointMenuSelection() {",
+            "    Fixture fx;",
+            "    shvi::ui::Menu menu(\"VI TRAINER\");",
+            "    fx.t.BuildMenu(menu);",
+            "    menu.RestorePath({4, 2});",
+            "    menu.SetOpen(true);",
+            "    CHECK(menu.Current().Items()[menu.Cursor()].label == \"To map waypoint\");",
+            "    menu.Handle(shvi::ui::Action::Select);",
+            "    CHECK(menu.IsOpen());  // no valid request",
+            "    SetWaypointFixture();",
+            "    menu.Handle(shvi::ui::Action::Select);",
+            "    CHECK(!menu.IsOpen());",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 0);",
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 1);",
+            "}",
+            "",
+            "void TestWaypointCancellation() {",
+            "    Fixture fx;",
+            "    SetWaypointFixture();",
+            "    g_results[H(\"IS_LOAD_SCENE_ACTIVE\")] = {1};"
           ]
         },
         {
           "index": 263,
-          "remove": 0,
+          "remove": 2,
           "insert": [
-            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 0 && Count(\"GET_SAFE_COORD_FOR_PED\") == 1);",
-            "    g_results[H(\"GET_SAFE_COORD_FOR_PED\")] = {1};",
-            "    fx.t.Activate(\"tp.waypoint\");"
-          ]
-        },
-        {
-          "index": 264,
-          "remove": 1,
-          "insert": [
-            "    CHECK(c && c->args[2] == PackXY(10.0f, -20.0f) && c->args[3] == F(37.0f));",
-            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(500.0f, -800.0f), F(0.0f)};",
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_START_SPHERE\") == 0 && Count(\"NEW_LOAD_SCENE_STOP\") == 0);",
+            "    g_results[H(\"IS_LOAD_SCENE_ACTIVE\")] = {0};",
             "    fx.t.Activate(\"tp.waypoint\");",
-            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 0);",
-            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(500.0f, -800.0f), F(30.0f)};",
+            "    fx.Frame(200);",
+            "    fx.Frame(15000);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 1 && Count(\"SET_ENTITY_COORDS\") == 0);",
             "    fx.t.Activate(\"tp.waypoint\");",
-            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 1);",
-            "    const Call* streamed = Last(\"START_PLAYER_TELEPORT\");",
-            "    CHECK(streamed && streamed->args[1] == PackXY(500.0f, -800.0f) && streamed->args[2] == F(30.0f));",
-            "    g_results[H(\"IS_PLAYER_TELEPORT_ACTIVE\")] = {1};",
+            "    fx.Frame(200);",
+            "    fx.t.Activate(\"tp.clearwaypoint\");",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 2 && Count(\"SET_WAYPOINT_OFF\") == 1);",
             "    fx.t.Activate(\"tp.waypoint\");",
-            "    CHECK(Count(\"START_PLAYER_TELEPORT\") == 1);",
-            "    g_results[H(\"IS_PLAYER_TELEPORT_ACTIVE\")] = {0};",
+            "    fx.Frame(200);",
             "    g_results[H(\"GET_VEHICLE_PED_IS_USING\")] = {kVeh.lo, kVeh.hi};",
             "    fx.Frame();",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 3 && Count(\"SET_ENTITY_COORDS\") == 0);",
+            "    g_results[H(\"GET_VEHICLE_PED_IS_USING\")].clear();",
+            "    fx.Frame();",
             "    fx.t.Activate(\"tp.waypoint\");",
-            "    CHECK(Count(\"SET_ENTITY_COORDS\") == 1 && Count(\"START_PLAYER_TELEPORT\") == 1);"
+            "    fx.Frame(200);",
+            "    g_results[H(\"IS_LOAD_SCENE_LOADED\")] = {1};",
+            "    g_results[H(\"_GET_WAYPOINT_COORDS\")] = {PackXY(530.0f, -800.0f), F(0.0f)};",
+            "    fx.Frame(200);",
+            "    CHECK(Count(\"NEW_LOAD_SCENE_STOP\") == 4 && Count(\"SET_ENTITY_COORDS\") == 0);"
           ]
         },
         {
@@ -356,6 +636,21 @@
           "insert": [
             "    CHECK(fx.t.Activate(\"spawn.vehicle\")); // An active watch retains its task and pin.",
             "    CHECK(calls == 1 && pins == 1);"
+          ]
+        },
+        {
+          "index": 475,
+          "remove": 0,
+          "insert": [
+            "    TestRestrictedWeaponControls();"
+          ]
+        },
+        {
+          "index": 481,
+          "remove": 0,
+          "insert": [
+            "    TestWaypointMenuSelection();",
+            "    TestWaypointCancellation();"
           ]
         }
       ]
