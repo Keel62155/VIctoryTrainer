@@ -201,6 +201,10 @@ TEST(invoker_unresolved_fault_and_gate) {
     Invoker inv = MakeInvoker();
     CHECK(inv.Invoke<int>(999) == 0 && inv.LastCallFailed() && inv.UnresolvedCount() == 1);
     CHECK(inv.Invoke<int>(5) == 0 && inv.LastCallFailed() && inv.FaultCount() == 1);  // SEH caught
+    CHECK(!inv.HasMapped(5));
+    CHECK(inv.Invoke<int>(5)==0&&inv.FaultCount()==1); // no repeated fault
+    inv.ClearCache();
+    CHECK(!inv.HasMapped(5)&&inv.InvokeUnchecked<int>(5)==0&&inv.FaultCount()==1);
     bool open = false;
     inv.SetGate([&] { return open; });
     CHECK(inv.Invoke<int>(1, 1, 1) == 0 && inv.LastCallFailed());
@@ -329,7 +333,12 @@ TEST(invoker_has_mapped_and_abi_1_5) {
     CHECK(SHVI_API_HAS(&a, native_exists));
     CHECK(offsetof(shvi_api, script_function_call) == offsetof(shvi_api, native_exists) + sizeof(void*));  // 1.6 follows
     CHECK(offsetof(shvi_api, script_object_pin) == offsetof(shvi_api, script_function_call) + sizeof(void*));  // 1.7 follows
-    CHECK(SHVI_ABI_MINOR >= 7 && sizeof(shvi_api) == offsetof(shvi_api, script_object_unpin) + sizeof(void*));
+    CHECK(SHVI_ABI_MINOR >= 8 && offsetof(shvi_api, native_last_call_ok) == offsetof(shvi_api, script_object_unpin) + sizeof(void*));
+    CHECK(SHVI_ABI_MINOR >= 9 && offsetof(shvi_api, resource_tick_request) == offsetof(shvi_api, native_last_call_ok) + sizeof(void*));
+    CHECK(offsetof(shvi_api,input_capture)==offsetof(shvi_api,resource_tick_request)+sizeof(void*));
+    CHECK(offsetof(shvi_api,mouse_delta_read)==offsetof(shvi_api,input_capture)+sizeof(void*));
+    CHECK(sizeof(shvi_api)==offsetof(shvi_api,mouse_delta_read)+sizeof(void*));
+    { shvi_api old{};old.size=offsetof(shvi_api,input_capture);CHECK(!SHVI_API_HAS(&old,input_capture)&&!SHVI_API_HAS(&old,mouse_delta_read)); }
     {
         shvi_api old{};
         old.size = offsetof(shvi_api, script_function_call);  // a 1.5 host

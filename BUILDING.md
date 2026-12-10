@@ -1,9 +1,9 @@
-# Build VIctoryTrainer 2.1.5
+# Building VIctoryTrainer 2.2.0
 
-This standalone source snapshot was extracted from the supplied Classy 1.0.1 source archive. The original trainer source and vendored dependencies are unchanged.
+Install Visual Studio 2022 with Desktop development with C++ and Windows SDK, CMake 3.24+, Python 3.9+ with Pillow, and the Rust MSVC toolchain specified in compat/classy/third_party/truekeys/rust-toolchain.toml. C/C++ dependencies are vendored; Rust may download its pinned toolchain/registry dependencies. No Git checkout or game files are needed to compile.
 
-On Windows x64, install Visual Studio 2022 (Desktop development with C++ and Windows SDK) and CMake 3.24 or newer. Run `BUILD.cmd` from this folder to configure with the included third-party sources, build the core, trainer and density plugin, and run the trainer logic test. It does not install anything into the game or produce a release ZIP.
+Run BUILD.cmd. It builds the public runtime with at most six jobs, runs core/trainer/editor tests, builds the original TrueKeys adapter and creates dist/VIctoryTrainer 2.2.0.zip. Public mode deliberately excludes two optional catalogs with unconfirmed redistribution rights. Run BUILD-PERSONAL.cmd only with the personal-testing source to preserve those existing local datasets; it uses build-personal and emits a separately named personal-test ZIP. Neither mode changes shader warming. Keep exactly six warming workers in your launcher.
 
-See [VIctoryTrainer's README](victorytrainer/README.md), [release notes](victorytrainer/RELEASE-NOTES.md) and [notices](victorytrainer/NOTICE.md) for usage, packaging and attribution. The vendored dependency versions are listed in [third_party/README.md](third_party/README.md); paths in that document refer to the original Classy layout. The original upstream README is retained.
+BUILD-AND-INSTALL.cmd accepts the Classy folder as its first argument. Installation verifies payload hashes, backs up replaced files and preserves unrelated plugins/settings. It must not target the original game directory. The standalone Install Trainer.cmd accepts an isolated ScriptHook profile. To verify a release without installing it in your real profile: python victorytrainer/tools/test_install.py "dist/VIctoryTrainer 2.2.0.zip".
 
-The Windows build must be verified locally; the source archive has not been compiled during extraction.
+See WORLD-EDITOR-2.2.0.md for feature status, provenance and manual checks. The exported source manifest records the exact files. MSVC and Rust paths are remapped and PDBs are not shipped.

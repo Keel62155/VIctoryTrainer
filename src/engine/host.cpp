@@ -156,6 +156,8 @@ Host::Host(HostConfig cfg)
     api_.script_function_call = &HostAbi::ScriptFunctionCall;
     api_.script_object_pin = &HostAbi::ScriptObjectPin;
     api_.script_object_unpin = &HostAbi::ScriptObjectUnpin;
+    api_.native_last_call_ok = nullptr;  // no reliable status from generic backend
+    api_.resource_tick_request = nullptr;  // no live title interpreter in the generic backend
 }
 
 Host::~Host() {

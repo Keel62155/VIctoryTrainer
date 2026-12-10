@@ -82,6 +82,7 @@ constexpr std::string_view kParamInt = "param_get_int";          // i32(u32 hash
 constexpr std::string_view kParamVector = "param_get_vector";    // (out*, u32 hash), layout unverified
 constexpr std::string_view kParamTable = "param_table";          // global the getters read
 constexpr std::string_view kScriptCall = "script_call";          // (thread, fnRef*, argc, args*, ret*, retc)
+constexpr std::string_view kCameraContext = "camera_script_context";
 constexpr std::string_view kScriptVmEntry = "script_vm_entry";   // VM run(thread), via its thunk
 constexpr std::string_view kVmOpcodeMul = "vm_opcode_multiplier"; // VALUE: opcode = (u16)(raw * mul)
 constexpr std::string_view kTlsScriptThread = "tls_script_thread"; // VALUE: TLS block offset of current thread
@@ -177,6 +178,12 @@ std::vector<scan::Target> XboxTargets() {
                    "4C 89 CB 44 89 C5 49 89 D6",
                    {}, "same, TLS read rewritten by a host (VIctory)"}},
                  false});
+    // VISE 1.0.2.1 profile, MIT (samples/trainer/vise/LICENSE): unique
+    // running-script resource container lookup. Optional; camera stays unavailable
+    // if it does not resolve. Do not change the general plugin tick placement.
+    t.push_back({target::kCameraContext,
+                 {{"56 48 83 EC 30 48 8D 74 24 2C 48 89 F1 E8 ? ? ? ? 8B 0E E8 ? ? ? ? 48 85 C0 74 ? 48 8B 80 78 03 00 00",
+                   {}, "VISE script_context, Xbox 1.0.2.1"}}, false});
     // mov r12,[r14+tls]; mov [r14+tls],rsi; call vm; mov [r14+tls],r12
     t.push_back({target::kScriptVmEntry,
                  {{"49 89 B6 ? ? ? ? E8 ? ? ? ? 4D 89 A6", {Add(8), Rip()}, "thunk 0x143DE2540 in script_call"}},
@@ -678,6 +685,10 @@ bool FirstSighting(std::uintptr_t t) {
 void TickAfterScriptCall();  // below, with the tick state
 void TickAfterScriptCall();
 thread_local void* t_tickThread = nullptr;
+// Ordinary plugin ticks and the narrow resource callback share the invoker.
+// Never run them simultaneously, even on different game worker threads.
+std::atomic_flag g_tickBusy = ATOMIC_FLAG_INIT;
+thread_local std::uint64_t t_resourceToken = 0;
 
 // script_call's function reference: code offset, then the program (0x143DE1F10 reads [fn] and [fn+8]).
 struct ScriptFnRef {
@@ -1015,6 +1026,103 @@ void ResolveTlsThunk(std::uintptr_t siteWithGsRead) {  // address of the 9-byte 
 std::uintptr_t EngineTlsBlock() {
     auto arr = reinterpret_cast<const std::uintptr_t*>(g_tlsArrayThunk ? g_tlsArrayThunk() : __readgsqword(0x58));
     return arr ? arr[0] : 0;
+}
+
+// The original VISE probe checks the running script's resource container.
+// SHVI's tick is after script_call returns, so a live frame is NOT guaranteed.
+// Only ask the game for the container when title TLS has a real running frame.
+// No TLS writes, no invented script owner, no change to other plugin ticks.
+using CameraContextFn = void* (*)();
+CameraContextFn g_cameraContext = nullptr;
+std::size_t g_cameraTlsOffset = 0;
+std::atomic<bool> g_cameraContextFaulted{false};
+struct ResourceProbeStats {
+    std::uint64_t missingTls=0, wrongThread=0, invalidFrame=0, missingContainer=0, wrongOwner=0, dispatched=0;
+    std::uint64_t lastReport=0;
+} g_resourceStats;
+std::uint64_t ProbeResourceContext(void* scriptThread) {
+    if (!g_cameraContext || !g_cameraTlsOffset || !scriptThread || g_cameraContextFaulted.load()) return 0;
+    __try {
+        const auto tls = EngineTlsBlock();
+        if (!tls) { ++g_resourceStats.missingTls; return 0; }
+        const auto current = *reinterpret_cast<const std::uintptr_t*>(tls + g_cameraTlsOffset);
+        if (!current || current != reinterpret_cast<std::uintptr_t>(scriptThread)) { ++g_resourceStats.wrongThread; return 0; }
+        ThreadInfo info{};
+        if (!ReadThread(current, &info) || !info.valid || info.state != 1 || !info.frames || !info.current) { ++g_resourceStats.invalidFrame; return 0; }
+        const auto token=reinterpret_cast<std::uint64_t>(g_cameraContext());
+        if(!token) ++g_resourceStats.missingContainer;
+        return token;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_cameraContextFaulted.store(true);
+        SHVI_LOG("gta6: camera resource context probe faulted; disabled for this session");
+        return 0;
+    }
+}
+
+// Expose a token only while our narrow live-context callback is running.
+std::uint64_t CameraContextToken() { return t_resourceToken; }
+using ResourceInterpFn = void (*)(void*);
+struct ResourceHook {
+    void* target = nullptr;
+    ResourceInterpFn original = nullptr;
+    std::atomic<GameProfile::TickFn> callback{nullptr};
+    std::atomic<bool> requested{false};
+    std::atomic<std::uint64_t> owner{0};
+    std::atomic<std::uint64_t> expires{0};
+};
+ResourceHook g_resource;
+void ResourceInterpDetour(void* thread) {
+    // VISE uses this point BEFORE the interpreter, when title TLS and its
+    // current frame still refer to the script. No TLS writes or synthetic frames.
+    if (g_resource.requested.load(std::memory_order_acquire) && !t_tickThread &&
+        !g_tickBusy.test_and_set(std::memory_order_acquire)) {
+        struct Release { ~Release() { g_tickBusy.clear(std::memory_order_release); } } release;
+        if (g_resource.requested.load(std::memory_order_acquire)) {
+            if (GetTickCount64() >= g_resource.expires.load()) {
+                g_resource.requested.store(false);
+            } else if (auto cb = g_resource.callback.load(std::memory_order_acquire)) {
+                const auto token = ProbeResourceContext(thread);
+                const auto expected = g_resource.owner.load();
+                if (token && expected && token != expected) ++g_resourceStats.wrongOwner;
+                const auto now=GetTickCount64();
+                if (!g_resourceStats.lastReport || now-g_resourceStats.lastReport >= 2000) {
+                    g_resourceStats.lastReport=now;
+                    SHVI_LOG("gta6: resource bridge probes: TLS missing %llu, thread mismatch %llu, invalid frame %llu, container missing %llu, owner mismatch %llu, dispatched %llu",
+                        static_cast<unsigned long long>(g_resourceStats.missingTls),static_cast<unsigned long long>(g_resourceStats.wrongThread),
+                        static_cast<unsigned long long>(g_resourceStats.invalidFrame),static_cast<unsigned long long>(g_resourceStats.missingContainer),
+                        static_cast<unsigned long long>(g_resourceStats.wrongOwner),static_cast<unsigned long long>(g_resourceStats.dispatched));
+                }
+                if (token && (!expected || expected == token) && g_resource.requested.exchange(false)) {
+                    if(++g_resourceStats.dispatched==1) SHVI_LOG("gta6: first live resource callback, script %p container %p",thread,reinterpret_cast<void*>(token));
+                    struct Clear { ~Clear() { t_resourceToken = 0; t_tickThread = nullptr; } } clear;
+                    t_resourceToken = token;
+                    t_tickThread = thread;
+                    cb();
+                }
+            }
+        }
+    }
+    g_resource.original(thread);
+}
+std::uintptr_t VerifiedResourceInterp(const pe::Module& exe) {
+    constexpr std::uintptr_t rva=0x03DE2550u;
+    constexpr std::uint8_t prologue[]={0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xEC,0xD8,0x04,0x00,0x00};
+    const auto at=exe.image.begin+rva;
+    if (!exe.image.Contains(at,sizeof(prologue))) return 0;
+    for (const auto& s : exe.sections)
+        if (s.Executable() && s.range.Contains(at,sizeof(prologue)))
+            return std::memcmp(reinterpret_cast<const void*>(at),prologue,sizeof(prologue))==0 ? at : 0;
+    return 0;
+}
+bool InstallResourceHook(std::uintptr_t at) {
+    if (!at || g_resource.target) return false;
+    void* target = reinterpret_cast<void*>(at);
+    void* original = nullptr;
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&ResourceInterpDetour), &original) != MH_OK) return false;
+    g_resource.original = reinterpret_cast<ResourceInterpFn>(original);
+    if (MH_EnableHook(target) != MH_OK) { MH_RemoveHook(target); g_resource.original = nullptr; return false; }
+    g_resource.target = target;
+    return true;
 }
 
 // T2.8: UI_DISABLE_MENU_CONTROLS, once DISABLE_CONTROL_ACTION is bound from the native table.
@@ -2104,9 +2212,8 @@ void TickAfterScriptCall() {
     if (!g_vi.tick) return;
     static std::atomic<std::uint64_t> ticks{0};
     // One tick at a time: script calls arrive on several worker threads.
-    static std::atomic_flag busy = ATOMIC_FLAG_INIT;
-    if (busy.test_and_set(std::memory_order_acquire)) return;
-    struct Release { ~Release() { busy.clear(std::memory_order_release); } } release;
+    if (g_tickBusy.test_and_set(std::memory_order_acquire)) return;
+    struct Release { ~Release() { g_tickBusy.clear(std::memory_order_release); } } release;
     const bool storyTick = g_wantStoryTick.load(std::memory_order_relaxed) && IsMainStoryTick() &&
                            g_wantStoryTick.exchange(false, std::memory_order_relaxed);
     if (!g_vi.gate.Allow(GetCurrentThreadId(), NowUs()) && !storyTick) return;
@@ -2257,6 +2364,20 @@ public:
         instances_ = r.Get(target::kInstances);
         LoadNativeTable(host, exe);
         ConfigureThreadContext(host, r);
+        g_cameraContext = nullptr;
+        g_cameraTlsOffset = 0;
+        g_cameraContextFaulted.store(false);
+        if (build_ == 1794606036u && g_call.target && r.Get(target::kCameraContext) &&
+            r.Get(target::kTlsScriptThread) == 0x1478u && VerifiedResourceInterp(exe)) {
+            g_cameraContext = reinterpret_cast<CameraContextFn>(r.Get(target::kCameraContext));
+            g_cameraTlsOffset = r.Get(target::kTlsScriptThread);
+            if (InstallResourceHook(VerifiedResourceInterp(exe))) {
+                engine_.Bind<std::uint64_t()>(EngineHash("VI_CAMERA_CONTEXT_TOKEN"), &CameraContextToken);
+                SHVI_LOG("gta6: VISE resource interpreter hook bound; normal tick unchanged");
+            } else SHVI_LOG("gta6: VISE resource interpreter hook unavailable; freecam stays off");
+        } else {
+            SHVI_LOG("gta6: VISE camera context guard unavailable; freecam stays off");
+        }
         SHVI_LOG("gta6: game-ready signal: player ped global %p%s", reinterpret_cast<void*>(playerPed_),
                  playerPed_ ? "" : " NOT FOUND (plugins stay off)");
         SHVI_LOG("gta6: entity api: resolve %p, make_ref %p, pool globals peds %p vehicles %p objects %p "
@@ -2285,7 +2406,23 @@ public:
                  g_call.target, reinterpret_cast<void*>(scriptMgrUpdate_));
         return true;
     }
+    bool InstallResourceTick(TickFn tick) override {
+        if (!g_resource.target || !tick) return false;
+        g_resource.callback.store(tick, std::memory_order_release);
+        return true;
+    }
+    bool RequestResourceTick(std::uint64_t token) override {
+        if (!g_resource.callback.load() || g_cameraContextFaulted.load()) return false;
+        g_resource.owner.store(token);
+        g_resource.expires.store(GetTickCount64() + 500);
+        g_resource.requested.store(true, std::memory_order_release);
+        return true;
+    }
+    void CancelResourceTick() override { g_resource.requested.store(false, std::memory_order_release); }
     void RemoveTick() override {
+        CancelResourceTick();
+        g_resource.callback.store(nullptr);
+        if (g_resource.target) MH_DisableHook(g_resource.target);
         if (g_link.target) MH_DisableHook(g_link.target);
         if (g_call.target) MH_DisableHook(g_call.target);
         g_vi.tick = nullptr;

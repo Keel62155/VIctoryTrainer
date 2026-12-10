@@ -10,7 +10,7 @@ no build trees. The source ZIP is `git archive` of HEAD (the commit the binaries
 import argparse, hashlib, subprocess, sys, zipfile
 from pathlib import Path
 
-VERSION = "2.1.5"
+VERSION = "2.2.0"
 FIXED_TIME = (2026, 12, 5, 0, 0, 0)  # stable entry dates, so a rebuild with the same inputs gives the same ZIP
 
 
@@ -51,6 +51,10 @@ def main():
     runtime = {
         "shvi_core.dll": (bld / "Release" / "shvi_core.dll").read_bytes(),
         "trainer.asi": (bld / "shvi" / "plugins" / "trainer.asi").read_bytes(),
+        "victory_density.asi": (bld / "shvi" / "plugins" / "victory_density.asi").read_bytes(),
+        "Install Into Classy.cmd": (vt / "Install Into Classy.cmd").read_bytes(),
+        "licenses/VISE-MIT.txt": (src / "samples/trainer/vise/LICENSE").read_bytes(),
+        "licenses/Kerosene-MIT.txt": (src / "samples/trainer/vise/LICENSE-Kerosene.txt").read_bytes(),
         "1794606036.json": (src / "nativedb" / "db" / "1794606036" / "native_table_full.json").read_bytes(),
         "trainer_vehicle_catalog.txt": catalog.encode("ascii"),
         "Install Trainer.cmd": (vt / "Install Trainer.cmd").read_bytes(),

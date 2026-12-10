@@ -5,10 +5,8 @@ Copyright (C) 2026 the ScriptHook VI contributors. Modifications copyright (C) 2
 
 - **Code:** GNU General Public License, version 3 or (at your option) any later version
   (`GPL-3.0-or-later`); see `LICENSE`. It comes with no warranty. The complete corresponding source
-  is distributed alongside this build as `VIctoryTrainer-2.1.5-source.zip` (in Classy: the
-  `trainer/VIctoryTrainer` folder of the Classy source). That archive is the source
-  tree of the commit the binaries were built from: upstream ScriptHook VI `78032d4` plus the
-  VIctoryTrainer commits.
+  is distributed alongside this build as `VIctoryTrainer-2.2.0-source.zip` (in Classy: the
+  `trainer/VIctoryTrainer` folder of the Classy source). The matching source tree used for each build must be retained and distributed with its binaries. The baseline is upstream ScriptHook VI `78032d4` plus the VIctoryTrainer changes.
 - **Personal vehicle registration** comes from upstream pull request #11, "Trainer: make the current
   car Jason's personal vehicle". It is reused in `samples/trainer/trainer.hpp` and
   `src/games/gta6/gta6_profile.cpp`, and VIctoryTrainer added the per-character parameter.
@@ -76,3 +74,22 @@ Copyright (C) 2026 the ScriptHook VI contributors. Modifications copyright (C) 2
   - Zycore (MIT).
 - No license here gives rights to GTA VI, its files or third-party trademarks. This package contains
   no game files and no saves.
+
+## 2.2.0 preview: VISE integration
+
+- **VISE** (https://github.com/letilav0/VISE), copyright (c) 2026 letilav0 and contributors, MIT. Imported from the supplied VISE-main source snapshot (not asserted to be release 0.3.2). The `leonida_landmarks.hpp` and `ped_catalog_data.hpp` headers are preserved unchanged in `samples/trainer/vise/`; the scenario invocation sequence is adapted from `plugins/vise-menu/src/trainer.cpp`. See `samples/trainer/vise/LICENSE` (release: `licenses/VISE-MIT.txt`).
+- **Kerosene** (https://github.com/ACDevkit/Kerosene), copyright (c) 2026 ACDevkit and the Kerosene contributors, MIT. VISE's ped catalog includes the original Kerosene attribution; retain the full notice `samples/trainer/vise/LICENSE-Kerosene.txt` (release: `licenses/Kerosene-MIT.txt`).
+- **shyncf-source** (https://github.com/shyncf-source/gta6-runtime-hashes) is credited by VISE for the world POI and scenario datasets. No declared upstream repository license was identified. These two optional headers are excluded from the public-source candidate; local-testing copies may contain them. Do not publish binaries containing that optional data until its redistribution terms are verified.
+- VISE code retains its MIT license; the combined trainer remains GPL-3.0-or-later. Existing ScriptHook VI, KLVS, Z-ROX, NativeDB and third-party notices remain in place. No game files are required by the build.
+
+## VISE feature bridge
+
+`samples/trainer/vise/feature_bridge.hpp` adapts the VISE main snapshot's `plugins/vise-menu/src/trainer.cpp` camera math, object editing, protagonist switching and native-only powers, and `object_ped_catalog.hpp` prop presets, under the included VISE MIT license. The integration code and surrounding trainer are GPL-3.0-or-later. No separate VISE runtime, Windows loader hooks or raw memory patch from VISE is distributed. See root `VISE-BRIDGE.md` for scope and limitations.
+
+The freecam guard also adapts the resource-container lookup pattern from VISE `profiles/1.0.2.1.json` and its script-context check concept from `core/src/core_dll.cpp`, under the included VISE MIT license. The existing SHVI tick and loader are unchanged.
+
+Resource bridge 2 adapts VISE's MIT-licensed `profiles/1.0.2.1.json` interpreter RVA/prologue and `core/src/core_dll.cpp` pre-interpreter callback concept. The integration uses ScriptHook VI's existing MinHook dependency and keeps its ordinary plugin tick unchanged. No VISE second loader is bundled.
+
+## World editor preview 1
+
+The VISE wardrobe collection implementation is adapted from MIT commit ba663c0b3eaffed1d8ed703b0bc3ebef80062bab. TrueKeys MIT v0.2.1 (0ef7fcc46ce3454fa9e2535e34c59faba00e7260) is bundled as complete source with a Classy host adapter and expiring trainer capture. Kenney input artwork is CC0. Runtime LICENSES.txt consolidates the license texts previously stored under licenses/. See WORLD-EDITOR-2.2.0.md for provenance and limitations.

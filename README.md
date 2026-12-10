@@ -1,10 +1,16 @@
+> Current development build: **2.2.0-world-editor-preview1**. See [feature report, controls and limitations](WORLD-EDITOR-2.2.0.md). Older preview notes below are historical.
+
+> **Current private preview: 2.2.0-resource-bridge2.** Read `RESOURCE-BRIDGE-HOTFIX.md` at the source root for the current implementation and validation limits. The material below describes earlier previews.
+
+> **Current build: 2.2.0-freecam-guard1.** See `FREECAM-HOTFIX.md` for the new crash guard and live validation limits. Earlier preview notes below are historical.
+
 # VIctoryTrainer
 
 **Advanced Story Mode customization for GTA VI.**
 
 VIctoryTrainer is an experimental Windows x64 trainer for Classy and compatible VIctory-based runtimes. Built on ScriptHook VI, it brings player, vehicle, weapon, teleportation and world controls together in one in-game menu.
 
-Version **2.1.5** includes features ported from Z-ROX and its extended "plus5" build by **KLVS and Z-ROX**. These features are integrated into VIctoryTrainer and its modified ScriptHook VI core; a separate Z-ROX installation is not required.
+Version **2.2.0 preview** preserves features ported from Z-ROX and its extended "plus5" build by **KLVS and Z-ROX**. These features are integrated into VIctoryTrainer and its modified ScriptHook VI core; a separate Z-ROX installation is not required.
 
 ## Features
 
@@ -20,6 +26,23 @@ Version **2.1.5** includes features ported from Z-ROX and its extended "plus5" b
 
 Feature availability depends on the game build, runtime and native bindings. Some features remain experimental.
 
+## New in 2.2.0 bridge preview
+
+- Experimental VISE-derived keyboard freecam with speed, FOV and look controls.
+- Task-confirmed spawned-object editor with movement, rotation, collision, visibility, freeze, ground placement and deletion.
+- Live nearby Jason/Lucia switch; native-only explosive/fire ammo and never-drown toggle. Existing Z-ROX movement powers preserved.
+- See [VISE bridge documentation](VISE-BRIDGE.md) for controls, missing features and installation.
+
+## Earlier catalog integration
+
+- Search and spawn 2,319 named NPC models.
+- Search 27 Leonida landmark destinations.
+- Optional local-only scenario and world POI catalog import (742 scenarios / 2,757 POIs; see licensing note below).
+- Known blocked options are hidden; unavailable cutscene and HUD options are hidden rather than presented as functional.
+- `BUILD-AND-INSTALL.cmd` builds, packages, and updates the existing Classy bundled trainer with backups.
+
+The new features are experimental and have only been tested against a fake host; successful Linux tests do not establish Windows/game compatibility. This is a partial integration, not the complete VISE trainer. Full VISE loader-dependent features have not been ported. Existing money, vehicle and weapon functionality remains in place.
+
 ## Requirements
 
 - Windows x64.
@@ -31,9 +54,9 @@ Feature availability depends on the game build, runtime and native bindings. Som
 
 ### 1. Download the release
 
-Download `VIctoryTrainer 2.1.5.zip` from this repository's **Releases** section. Extract the entire archive into a dedicated folder outside the game directory.
+Download `VIctoryTrainer 2.2.0.zip` from this repository's **Releases** section. Extract the entire archive into a dedicated folder outside the game directory.
 
-**Important:** Update the complete package, not just `trainer.asi`. Version 2.1.5 needs its matching `shvi_core.dll` and native table for the newly integrated money features. Do not mix old and new core/plugin files or install a second Z-ROX loader for these features.
+**Important:** Update the complete package, not just `trainer.asi`. Version 2.2.0 uses its matching `shvi_core.dll` and native table for the newly integrated money features. Do not mix old and new core/plugin files or install a second Z-ROX loader for these features.
 
 ### 2. Run the installer
 
@@ -49,7 +72,7 @@ It backs up changed files into `trainer-backups` inside the selected profile and
 
 ### 3. Launch with Classy
 
-Classy 1.0.1 already includes VIctoryTrainer 2.1.5. No additional installation is needed if you are using that bundled copy.
+Classy 1.0.1 originally bundled VIctoryTrainer 2.1.5. To replace it with this preview, use `Install Into Classy.cmd` from the built ZIP or `BUILD-AND-INSTALL.cmd` from source. The default target is `CLASSY_INSTALL`; pass another Classy folder as the first argument if necessary. Close Classy and the game first. The installer backs up replaced files. An explicit profile override still takes precedence.
 
 To use or update the standalone installation explicitly, open **Environment Overrides** and enter the full path to the profile created in Step 2, for example:
 
@@ -89,13 +112,14 @@ If you prefer to install without the script, copy the following files to your ch
 
 ```text
 VIctoryTrainer/
-└── shvi/
-    ├── shvi_core.dll
-    ├── trainer_vehicle_catalog.txt
-    ├── plugins/
-    │   └── trainer.asi
-    └── natives/
-        └── 1794606036.json
+â””â”€â”€ shvi/
+    â”œâ”€â”€ shvi_core.dll
+    â”œâ”€â”€ trainer_vehicle_catalog.txt
+    â”œâ”€â”€ plugins/
+    â”‚   â”œâ”€â”€ trainer.asi
+    â”‚   â””â”€â”€ victory_density.asi
+    â””â”€â”€ natives/
+        â””â”€â”€ 1794606036.json
 ```
 
 Keep the matching release files together and back up any existing files before replacing them. Use the same profile and launch instructions above.
@@ -113,7 +137,7 @@ Keep the matching release files together and back up any existing files before r
 
 ## Money page (2.1.5)
 
-Open **F4 → Money** to access wallet and bank management. The new page uses the matching 2.1.5 core and signature-checked Z-ROX bindings for game build 1.0.2.1. Unsupported bindings display `n/a` rather than calling mismatched game code.
+Open **F4 â†’ Money** to access wallet and bank management. The new page uses the matching 2.1.5 core and signature-checked Z-ROX bindings for game build 1.0.2.1. Unsupported bindings display `n/a` rather than calling mismatched game code.
 
 The wallet limit override is session-only. Persistence of cash above the normal $20,000 limit after saving has not been established. Back up your saves before experimenting with inventory or bank changes.
 
@@ -139,7 +163,7 @@ The standalone script configures a Windows x64 Release build with the bundled de
 Output:
 
 ```text
-dist\VIctoryTrainer 2.1.5.zip
+dist\VIctoryTrainer 2.2.0.zip
 ```
 
 No game installation or Git checkout is required for this standalone build script. For more details see [BUILDING.md](BUILDING.md). Publish the matching source with any distributed binaries.
@@ -150,11 +174,15 @@ VIctoryTrainer is experimental. The 2.1.5 changes are supported by source analys
 
 ## Credits and licenses
 
-- [ScriptHook VI](https://github.com/modpapi/scripthook-vi) and its contributors — upstream core, SDK and trainer foundation (GPL-3.0-or-later).
-- **KLVS and Z-ROX** — waypoint, weapon and extended trainer features, including the 2.1.5 Money page (GPL-3.0-or-later).
-- NativeDB contributors — native metadata, licensed under CC BY 4.0.
-- Dear ImGui, MinHook, Zydis and Zycore — third-party libraries under their respective licenses.
+- [ScriptHook VI](https://github.com/modpapi/scripthook-vi) and its contributors â€” upstream core, SDK and trainer foundation (GPL-3.0-or-later).
+- **KLVS and Z-ROX** â€” waypoint, weapon and extended trainer features, including the 2.1.5 Money page (GPL-3.0-or-later).
+- NativeDB contributors â€” native metadata, licensed under CC BY 4.0.
+- Dear ImGui, MinHook, Zydis and Zycore â€” third-party libraries under their respective licenses.
 
 See [LICENSE](LICENSE), [NOTICE.md](victorytrainer/NOTICE.md) and the bundled license notices for complete attribution. The release ZIP includes the relevant licenses and notices. Previous development notes are available in [victorytrainer/RELEASE-NOTES.md](victorytrainer/RELEASE-NOTES.md).
 
 This independent project is not affiliated with Rockstar Games or Take-Two Interactive. It does not distribute game executables, archives or saves. No license here grants rights to proprietary game content or trademarks. Use only in offline Story Mode.
+
+## Optional local-only catalog data
+
+The public-source candidate omits `scenario_catalog.hpp` and `world_poi_catalog.hpp` because the separate upstream dataset's redistribution terms were not confirmed. To import the exact provided VISE-main snapshot for local testing only, run `python victorytrainer/tools/import_vise_catalogs.py "C:\path\to\VISE-main.zip"` before building. Do not publish the resulting binary with those datasets until their rights are verified. The complete VISE and Kerosene MIT notices are included; see `victorytrainer/NOTICE.md`.

@@ -25,6 +25,12 @@ std::uint64_t g_hash;
 std::vector<std::uint64_t> g_args;
 alignas(16) std::uint64_t g_ret[4];
 std::set<std::uint64_t> g_bound;
+std::set<std::uint64_t> g_faults;
+bool g_lastOk=false;
+bool g_deferResource=false;
+shvi_tick_fn g_resourceFn=nullptr;
+void* g_resourceUser=nullptr;
+std::uint64_t g_resourceOwner=0;
 std::map<std::uint64_t, std::vector<std::uint64_t>> g_results;
 std::vector<std::string> g_log;
 std::vector<shvi_entity_ref> g_vehicles, g_peds;
@@ -48,6 +54,8 @@ void Push(std::uint64_t v) { g_args.push_back(v); }
 std::uint64_t* CallFn() {
     g_calls.push_back({g_hash, g_args});
     std::memset(g_ret, 0, sizeof(g_ret));
+    g_lastOk=!g_faults.count(g_hash);
+    if(!g_lastOk) return g_ret;
     if (auto it = g_results.find(g_hash); it != g_results.end())
         for (std::size_t i = 0; i < it->second.size() && i < 4; ++i) g_ret[i] = it->second[i];
     if (g_hash == H("HAS_PED_GOT_WEAPON") && g_onlyWeapon && g_args.size() >= 3)
@@ -126,6 +134,13 @@ int WorldGetAll(std::uint32_t kind, shvi_entity_ref* out, int max) {
     return static_cast<int>(v.size());
 }
 
+bool DispatchFakeResource() {
+    const auto it=g_results.find(H("VI_CAMERA_CONTEXT_TOKEN"));
+    if(!g_resourceFn || it==g_results.end() || it->second.empty() || !it->second[0] || (g_resourceOwner && g_resourceOwner!=it->second[0])) return false;
+    const auto fn=std::exchange(g_resourceFn,nullptr);
+    fn(g_resourceUser);
+    return true;
+}
 shvi_api MakeApi() {
     shvi_api a{};
     a.size = sizeof(a);
@@ -135,6 +150,13 @@ shvi_api MakeApi() {
     a.native_init = Init;
     a.native_push64 = Push;
     a.native_call = CallFn;
+    a.native_last_call_ok = [] { return g_lastOk ? 1 : 0; };
+    a.resource_tick_request = [](shvi_tick_fn fn,void* user,std::uint64_t token,int cancel) {
+        if(cancel) {g_resourceFn=nullptr;g_resourceUser=nullptr;g_resourceOwner=0;return SHVI_OK;}
+        g_resourceFn=fn;g_resourceUser=user;g_resourceOwner=token;
+        if(!g_deferResource) DispatchFakeResource();
+        return SHVI_OK;
+    };
     a.world_get_all = WorldGetAll;
     a.native_exists = Exists;
     a.script_wait = [](std::uint32_t) {};
@@ -160,6 +182,9 @@ void Reset(bool bindAll) {
     g_calls.clear();
     g_results.clear();
     g_bound.clear();
+    g_faults.clear();
+    g_lastOk=false;
+    g_deferResource=false;g_resourceFn=nullptr;g_resourceUser=nullptr;g_resourceOwner=0;
     g_log.clear();
     g_vehicles.clear();
     g_peds.clear();
@@ -176,8 +201,10 @@ void Reset(bool bindAll) {
     g_items.clear();
     g_retryUntilAny = g_noBank = g_limitMissing = g_refuseItems = false;
     g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
-    if (bindAll)
+    if (bindAll) {
         for (const auto& m : trainer::kNativeMeta) g_bound.insert(H(m.name));
+        for (const auto& m : trainer::kViseExtraMeta) g_bound.insert(H(m.name));
+    }
 }
 
 struct Fixture {
@@ -1915,7 +1942,345 @@ void TestMoneyWithoutCore() {
 
 }  // namespace
 
+void TestViseCatalogIntegration() {
+    namespace ui = shvi::ui;
+    Fixture fx;
+    ui::Menu menu("VI TRAINER");
+    fx.t.BuildMenu(menu);
+    menu.SetOpen(true);
+    const int search = RootRow(menu, "Search all rows");
+    auto enter = [&](const char* query, const char* label) {
+        menu.SetOpen(true);
+        menu.RestorePath({0});
+        fx.t.HandleMenuKey(menu, 0x72);
+        TypeText(fx, menu, query);
+        const int row = RowOf(menu, label);
+        CHECK(row >= 0);
+        if (row < 0) return false;
+        menu.RestorePath({search, row});
+        fx.t.HandleMenuKey(menu, ui::vk::Return);
+        CHECK(fx.t.IsSearchOpen(menu));
+        return true;
+    };
+    CHECK(vise_menu::kTeleportPresets.size() == 27);
+    CHECK(vise_menu::ped_catalog::kPedCatalog.size() == 2319);
+    if (enter("LEONIDA", "Search Leonida locations")) {
+        TypeText(fx, menu, "VICE CITY CENTRAL COAST");
+        int row = RowOf(menu, "Vice City Central Coast");
+        CHECK(row >= 0);
+        if (row >= 0) {
+            auto path = menu.Path(); path.back() = row; menu.RestorePath(path);
+            fx.t.HandleMenuKey(menu, ui::vk::Return);
+            CHECK(Count("START_PLAYER_TELEPORT") == 1);
+            CHECK(!menu.IsOpen());
+        }
+    }
+    if (!vise_menu::kScenarioCatalog.empty() && enter("SCENARIOS", "Search scenarios and emotes")) {
+        TypeText(fx, menu, "PICKUP BOX 1");
+        int row = RowOf(menu, "Carry: Pickup Box 1");
+        CHECK(row >= 0);
+        if (row >= 0) {
+            auto path = menu.Path(); path.back() = row; menu.RestorePath(path);
+            fx.t.HandleMenuKey(menu, ui::vk::Return);
+            CHECK(Count("TASK_START_SCENARIO_IN_PLACE_HASH") == 1);
+            auto* call = Last("TASK_START_SCENARIO_IN_PLACE_HASH");
+            CHECK(call && call->args.size() == 8 && call->args[2] == 0x779AF551u);
+            CHECK(!menu.IsOpen());
+        }
+    }
+    if (enter("NPC MODELS", "Search and spawn NPC models")) {
+        CHECK(menu.Current().Items().size() <= 62);
+        TypeText(fx, menu, "ZZZNOPE999");
+        CHECK(RowOf(menu, "No matching entries") >= 0);
+    }
+    // Known blocked features remain in the registry for diagnostic compatibility but are not presented.
+    CHECK(!fx.t.VisibleInMenu(*fx.t.Find("spawn.vehicle")));
+    Fixture none(false);
+    CHECK(!none.t.VisibleInMenu(*none.t.Find("skip.cutscene")));
+    CHECK(!none.t.VisibleInMenu(*none.t.Find("misc.hidehud")));
+    ui::Menu disabled("VI TRAINER"); none.t.BuildMenu(disabled);
+    CHECK(RootRow(disabled, "Skip") < 0);
+}
+
+void TestViseBridge() {
+    using namespace trainer;
+    using namespace trainer::vise_bridge;
+    // The actual VISE camera math runs on portable inputs.
+    Vec3 pos=V(0,0,0), rot=V(0,0,0);
+    CameraInput input; input.ahead=1; input.side=1;
+    move_camera(pos,rot,input,1.0f,30,90);
+    CHECK(std::fabs(Len(pos)-3.0f)<0.001f);  // large frames clamped; diagonal normalized
+    CHECK(std::fabs(pos.x-pos.y)<0.001f);
+    pos=V(0,0,0); input={}; input.ahead=1;input.fast=true;
+    move_camera(pos,rot,input,0.1f,30,90);
+    CHECK(std::fabs(pos.y-7.5f)<0.001f);
+    input={};input.pitch=1;input.yaw=-1;
+    for(int i=0;i<100;i++) move_camera(pos,rot,input,0.1f,30,180);
+    CHECK(rot.x<=1.52f && rot.z>=-kPi && rot.z<=kPi);
+    Fixture fx;
+    g_results[H("GET_GAMEPLAY_CAM_COORD")]={PackXY(10,20),F(30)};
+    g_results[H("GET_GAMEPLAY_CAM_ROT")]={PackXY(0,0),F(0)};
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};
+    g_results[H("CREATE_CAMERA_WITH_PARAMS")]={12};
+    g_results[H("DOES_CAM_EXIST")]={1};
+    CHECK(fx.t.Set("vise.freecam",true)); CHECK(fx.t.ViseCameraActive());
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==1 && Count("CREATE_CAMERA")==0);
+    CHECK(Last("RENDER_SCRIPT_CAMS") && Last("RENDER_SCRIPT_CAMS")->args.front()==1);
+    input={};input.ahead=1;fx.t.SetViseCameraInput(input);fx.Frame(100);
+    CHECK(Last("SET_CAM_COORD") && Last("SET_CAM_COORD")->args== (std::vector<std::uint64_t>{12,PackXY(10,23),F(30),0}));
+    CHECK(Count("SET_ENTITY_COORDS")==0); // camera only, no player movement
+    fx.now+=100; fx.t.Tick(true);
+    CHECK(Last("SET_CAM_COORD")->args[1]==PackXY(10,23)); // menu open freezes camera motion
+    fx.t.Find("vise.camfov")->f=80;fx.Frame();
+    CHECK(Last("SET_CAM_FOV") && Last("SET_CAM_FOV")->args==(std::vector<std::uint64_t>{12,F(80)}));
+    CHECK(fx.t.Set("vise.freecam",false));CHECK(!fx.t.ViseCameraActive());
+    CHECK(Last("RENDER_SCRIPT_CAMS")->args.front()==0 && Count("DESTROY_CAM")==1 && Count("CLEAR_FOCUS")==1);
+    fx.Frame(); CHECK(Count("DESTROY_CAM")==1);
+    CHECK(fx.t.Set("vise.freecam",true));fx.t.settings.allowExperimental=false;fx.Frame();
+    CHECK(!fx.t.ViseCameraActive() && !fx.t.Find("vise.freecam")->on && Count("DESTROY_CAM")==2);
+    fx.t.settings.allowExperimental=true;
+    g_bound.erase(H("SET_CAM_ROT"));fx.t.Refresh();
+    CHECK(!fx.t.Set("vise.freecam",true));CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==2);
+    g_bound.insert(H("SET_CAM_ROT"));fx.t.Refresh();
+    CHECK(fx.t.Set("vise.freecam",true));g_results[H("PLAYER_PED_ID")]={0,0};fx.Frame();
+    CHECK(!fx.t.ViseCameraActive() && Count("DESTROY_CAM")==3);
+    g_results[H("PLAYER_PED_ID")]={kPed.lo,kPed.hi};fx.Frame();
+    // Regression: no current script resource -> wait, then time out without any allocation.
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={0};
+    int creates=Count("CREATE_CAMERA_WITH_PARAMS");
+    CHECK(fx.t.Set("vise.freecam",true)); CHECK(!fx.t.ViseCameraActive());
+    fx.Frame(1000); CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==creates);
+    fx.Frame(5000); CHECK(!fx.t.Find("vise.freecam")->on && Count("CREATE_CAMERA_WITH_PARAMS")==creates);
+    // Request while no context, then allow a context: start once, on that context only.
+    CHECK(fx.t.Set("vise.freecam",true));
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};fx.Frame();
+    CHECK(fx.t.ViseCameraActive() && Count("CREATE_CAMERA_WITH_PARAMS")==creates+1);
+    int coord=Count("SET_CAM_COORD"), destroys=Count("DESTROY_CAM");
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={43}; fx.Frame();
+    CHECK(Count("SET_CAM_COORD")==coord);
+    fx.t.Set("vise.freecam",false);CHECK(!fx.t.ViseCameraActive() && Count("DESTROY_CAM")==destroys);
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};fx.Frame();
+    CHECK(Count("DESTROY_CAM")==destroys+1);
+    // Actual observed fault: zero result + failed status; no existence check or fallback.
+    g_faults.insert(H("CREATE_CAMERA_WITH_PARAMS"));
+    creates=Count("CREATE_CAMERA_WITH_PARAMS");int existsCalls=Count("DOES_CAM_EXIST");
+    fx.t.Set("vise.freecam",true);
+    CHECK(!fx.t.ViseCameraActive() && !fx.t.Find("vise.freecam")->on);
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==creates+1 && Count("CREATE_CAMERA")==0);
+    CHECK(Count("DOES_CAM_EXIST")==existsCalls);
+    g_faults.clear();fx.t.Set("vise.freecam",true);fx.Frame();
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==creates+1 && !fx.t.ViseCameraActive());
+    // Spawn ownership policy: no selection means no native object edit/delete calls.
+    int before=Count("SET_ENTITY_COORDS_NO_OFFSET");fx.t.Activate("vise.objxp");
+    CHECK(Count("SET_ENTITY_COORDS_NO_OFFSET")==before);
+    fx.t.Activate("vise.objdelete");CHECK(Count("_0x18DF83E9A16B15F6")==0);
+    // Test extracted movement and rotation against the packed SDK ABI.
+    Ref object{0x51,0x52};
+    g_results[H("GET_ENTITY_COORDS")]={PackXY(1,2),F(3)};
+    CHECK(nudge(object,1,-1,2));
+    CHECK(Last("SET_ENTITY_COORDS_NO_OFFSET")->args==(std::vector<std::uint64_t>{object.lo,object.hi,PackXY(2,1),F(5),0,0,0,F(0)}));
+    g_results[H("GET_ENTITY_ROTATION")]={PackXY(0,0),F(0)};
+    CHECK(rotate(object,0,0,90));
+    CHECK(Last("SET_ENTITY_ROTATION")->args==(std::vector<std::uint64_t>{object.lo,object.hi,PackXY(0,0),F(90*kDegToRad),2,1}));
+    // Owned-object registry rejects duplicate, nonobject and mismatched model results.
+    std::vector<Object> objects;
+    g_results[H("DOES_ENTITY_EXIST")]={1}; g_results[H("IS_ENTITY_AN_OBJECT")]={1};
+    g_results[H("GET_ENTITY_MODEL")]={0x123456789ULL};
+    CHECK(remember_object(objects,object,0x123456789ULL)); CHECK(objects.size()==1);
+    CHECK(!remember_object(objects,object,0x123456789ULL));
+    CHECK(!remember_object(objects,Ref{0x91,0x92},0x1234ULL));
+    g_results[H("IS_ENTITY_AN_OBJECT")]={0};CHECK(!owned_object_alive(objects.front()));
+    g_results[H("IS_ENTITY_AN_OBJECT")]={1};CHECK(owned_object_alive(objects.front()));
+    // VISE protagonist live-ped path: refuse an unavailable target and a busy switch; exact ABI when ready.
+    g_results[H("VI_GET_PLAYER_CHARACTER_HASH")]={0x072B3FF4u};
+    g_results[H("_0xD619914E19AA62DD")]={0xD058819Fu};
+    g_results[H("VI_GET_SECONDARY_PLAYER_PED")]={0x777,0x888};
+    g_results[H("DOES_ENTITY_EXIST")]={1};
+    fx.t.Activate("vise.lucia");CHECK(Count("_0x0AB768C90340657C")==0);
+    g_results[H("_0x317FC19343F91A7B")]={1};
+    g_results[H("_0xDDDB538E4C474272")]={1};fx.t.Activate("vise.lucia");
+    CHECK(Count("_0x0AB768C90340657C")==0);
+    g_results[H("_0xDDDB538E4C474272")]={0};g_results[H("_0x0AB768C90340657C")]={1};
+    CHECK(fx.t.Activate("vise.lucia"));CHECK(Last("_0x0AB768C90340657C") && Last("_0x0AB768C90340657C")->args==(std::vector<std::uint64_t>{0,0x777,0x888,0,0,0}));
+    CHECK(Count("CLEAR_PED_TASKS_IMMEDIATELY")==0);
+    // Never drown: preserve the original config flag and release when disabled.
+    g_results[H("GET_PED_CONFIG_FLAG")]={1};
+    CHECK(fx.t.Set("vise.neverdrown",true));
+    CHECK(Last("SET_PED_CONFIG_FLAG")->args==(std::vector<std::uint64_t>{kPed.lo,kPed.hi,211,0}));
+    CHECK(fx.t.Set("vise.neverdrown",false));
+    CHECK(Last("SET_PED_CONFIG_FLAG")->args==(std::vector<std::uint64_t>{kPed.lo,kPed.hi,211,1}));
+    // Ammo native-only portion, with exact boolean and cleanup on gate change.
+    g_results[H("_0xBE0F39BFDF49C015")]={0};
+    CHECK(fx.t.Set("vise.explosiveammo",true));CHECK(Last("_0xFC2FB742A0E6A6F3")->args==(std::vector<std::uint64_t>{0,1}));
+    CHECK(fx.t.Set("vise.fireammo",true));CHECK(Last("_0x080FFE81EDA3499E")->args==(std::vector<std::uint64_t>{0,1}));
+    fx.Frame();CHECK(Count("_0xFC2FB742A0E6A6F3")==2);
+    fx.t.settings.allowExperimental=false;fx.Frame();
+    CHECK(Last("_0xFC2FB742A0E6A6F3")->args.back()==0 && Last("_0x080FFE81EDA3499E")->args.back()==0);
+    CHECK(!fx.t.Find("vise.fireammo")->on && !fx.t.Find("vise.explosiveammo")->on);
+    CHECK(!fx.t.Remembered(*fx.t.Find("vise.freecam")) && !fx.t.Remembered(*fx.t.Find("vise.explosiveammo")));
+    CHECK(fx.t.Find("player.strength") && fx.t.Find("player.fly"));
+    CHECK(!fx.t.Find("vise.cruise"));
+}
+
+void TestFreecamGuardStatus() {
+    using namespace trainer::vise_bridge;
+    Fixture fx;
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};
+    g_results[H("DOES_CAM_EXIST")]={1};
+    // A zero result is not inherently a failure when the host confirms success.
+    g_results[H("CREATE_CAMERA_WITH_PARAMS")]={0};
+    Camera camera;
+    CHECK(camera.start(60) && camera.handle==0);
+    CHECK(Count("CREATE_CAMERA")==0);
+    camera.stop();CHECK(!camera.active && !camera.pendingStop);
+    // Invalid coordinate query must never lead to camera allocation.
+    Camera queryFault;
+    int creates=Count("CREATE_CAMERA_WITH_PARAMS");
+    g_faults.insert(H("GET_GAMEPLAY_CAM_COORD"));
+    CHECK(!queryFault.start(60) && queryFault.faulted);
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==creates);
+    g_faults.clear();
+    // A failed movement call cannot chain into rotation or focus operations.
+    Camera moveFault;
+    CHECK(moveFault.start(60));
+    const int rotates=Count("SET_CAM_ROT"), focuses=Count("SET_FOCUS_POS_AND_VEL");
+    g_faults.insert(H("SET_CAM_COORD"));
+    CHECK(!moveFault.tick({},0.016f,30,90,60) && moveFault.faulted);
+    CHECK(Count("SET_CAM_ROT")==rotates && Count("SET_FOCUS_POS_AND_VEL")==focuses);
+    g_faults.clear();
+    // Old or unsupported API must not allocate, even with a nonzero token.
+    Camera oldHost;
+    creates=Count("CREATE_CAMERA_WITH_PARAMS");
+    fx.api.size=offsetof(shvi_api,native_last_call_ok);
+    CHECK(!oldHost.start(60) && !oldHost.faulted);
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==creates);
+    fx.api.size=sizeof(shvi_api);
+    fx.api.native_last_call_ok=nullptr;
+    CHECK(!oldHost.start(60) && Count("CREATE_CAMERA_WITH_PARAMS")==creates);
+}
+
+void TestDeferredResourceBridge() {
+    using namespace trainer;
+    Fixture fx;
+    g_deferResource=true;
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};
+    g_results[H("GET_GAMEPLAY_CAM_COORD")]={PackXY(10,20),F(30)};
+    g_results[H("GET_GAMEPLAY_CAM_ROT")]={PackXY(0,0),F(0)};
+    g_results[H("CREATE_CAMERA_WITH_PARAMS")]={12};
+    g_results[H("DOES_CAM_EXIST")]={1};
+    // Normal plugin tick cannot create a camera: only dispatch may do so.
+    CHECK(fx.t.Set("vise.freecam",true));
+    CHECK(!fx.t.ViseCameraActive() && Count("CREATE_CAMERA_WITH_PARAMS")==0 && g_resourceFn);
+    fx.Frame(100);CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==0);
+    CHECK(DispatchFakeResource() && fx.t.ViseCameraActive());
+    CHECK(Count("CREATE_CAMERA_WITH_PARAMS")==1 && !DispatchFakeResource());
+    fx.Frame(100);CHECK(g_resourceOwner==42);
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={43};
+    CHECK(!DispatchFakeResource() && Count("SET_CAM_COORD")==0);
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};
+    CHECK(DispatchFakeResource() && Count("SET_CAM_COORD")==1);
+    // Stop queues cleanup, does not try another owner's camera.
+    CHECK(fx.t.Set("vise.freecam",false));CHECK(Count("DESTROY_CAM")==0 && !fx.t.ViseCameraActive());
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={43};CHECK(!DispatchFakeResource());
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};CHECK(DispatchFakeResource() && Count("DESTROY_CAM")==1);
+    // A request cancelled before dispatch never creates a camera.
+    CHECK(fx.t.Set("vise.freecam",true));CHECK(fx.t.Set("vise.freecam",false));
+    CHECK(!DispatchFakeResource() && Count("CREATE_CAMERA_WITH_PARAMS")==1);
+    CHECK(fx.t.Set("vise.freecam",true));fx.Frame(5000);
+    CHECK(!DispatchFakeResource() && !fx.t.Find("vise.freecam")->on && Count("CREATE_CAMERA_WITH_PARAMS")==1);
+    // Live player changed after enqueue: resource callback must revalidate.
+    CHECK(fx.t.Set("vise.freecam",true));g_results[H("PLAYER_PED_ID")]={0,0};
+    CHECK(DispatchFakeResource() && Count("CREATE_CAMERA_WITH_PARAMS")==1 && !fx.t.Find("vise.freecam")->on);
+    g_results[H("PLAYER_PED_ID")]={kPed.lo,kPed.hi};fx.Frame();
+    // Lost owner watchdog disables movement, bounds cleanup retries.
+    CHECK(fx.t.Set("vise.freecam",true));CHECK(DispatchFakeResource());
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={43};fx.Frame(5001);
+    CHECK(!fx.t.ViseCameraActive() && Count("DESTROY_CAM")==1);
+    fx.Frame(5001);CHECK(!g_resourceFn);
+    CHECK(!fx.t.Find("vise.freecam")->on);fx.t.Set("vise.freecam",true);
+    CHECK(!fx.t.Find("vise.freecam")->on && Count("CREATE_CAMERA_WITH_PARAMS")==2);
+}
+void TestViseNativeFailureChains() {
+    using namespace trainer;
+    using namespace trainer::vise_bridge;
+    Fixture fx;
+    Ref object{0x51,0x52};
+    g_faults.insert(H("GET_ENTITY_COORDS"));
+    CHECK(!nudge(object,1,2,3) && Count("SET_ENTITY_COORDS_NO_OFFSET")==0);
+    g_faults.clear();g_faults.insert(H("GET_ENTITY_ROTATION"));
+    CHECK(!rotate(object,1,2,3) && Count("SET_ENTITY_ROTATION")==0);
+    g_faults.clear();g_faults.insert(H("_0xBE0F39BFDF49C015"));
+    CHECK(fx.t.Set("vise.explosiveammo",true));
+    CHECK(!fx.t.Find("vise.explosiveammo")->on && Count("_0xFC2FB742A0E6A6F3")==0);
+    g_faults.clear();fx.t.Set("vise.explosiveammo",true);fx.Frame();
+    CHECK(Count("_0xFC2FB742A0E6A6F3")==0 && !fx.t.Find("vise.explosiveammo")->on);
+    g_results[H("DOES_ENTITY_EXIST")]={1};g_faults.insert(H("GET_PED_CONFIG_FLAG"));
+    CHECK(fx.t.Set("vise.neverdrown",true));CHECK(!fx.t.Find("vise.neverdrown")->on && Count("SET_PED_CONFIG_FLAG")==0);
+    g_faults.clear();fx.t.Set("vise.neverdrown",true);fx.Frame();CHECK(Count("SET_PED_CONFIG_FLAG")==0);
+    // Switch uses only the deferred callback, then locks on a failed precheck.
+    g_deferResource=true;g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={44};
+    g_results[H("VI_GET_PLAYER_CHARACTER_HASH")]={0x072B3FF4u};
+    g_results[H("_0xD619914E19AA62DD")]={0xD058819Fu};
+    g_results[H("VI_GET_SECONDARY_PLAYER_PED")]={0x777,0x888};
+    g_results[H("_0x317FC19343F91A7B")]={1};
+    g_faults.insert(H("GET_ENTITY_COORDS"));
+    CHECK(fx.t.Activate("vise.lucia") && g_resourceFn && Count("_0x0AB768C90340657C")==0);
+    CHECK(DispatchFakeResource() && Count("_0x0AB768C90340657C")==0);
+    g_faults.clear();fx.t.Activate("vise.lucia");CHECK(!g_resourceFn && Count("_0x0AB768C90340657C")==0);
+    // Older / generic backend must not advertise resource-only features.
+    fx.api.resource_tick_request=nullptr;fx.t.Refresh();
+    CHECK(!fx.t.Find("vise.freecam")->available && !fx.t.Find("vise.lucia")->available);
+}
+
+void TestEditorAndFavorites() {
+    Fixture fx;
+    CHECK(fx.t.Find("editor.undo") && fx.t.Find("editor.load") && fx.t.Find("editor.catalog"));
+    CHECK(!fx.t.Find("editor.enabled")->on && !fx.t.Find("editor.mouse")->on);
+    CHECK(!fx.t.Find("editor.gizmos")->on && !fx.t.EditorControlsActive());
+    CHECK(fx.t.Set("editor.enabled",true));
+    CHECK(!fx.t.Remembered(*fx.t.Find("editor.enabled")));
+    fx.t.Activate("editor.undo");fx.t.Activate("editor.duplicate");
+    CHECK(Count("SET_ENTITY_COORDS_NO_OFFSET")==0 && Count("START_SHAPE_TEST_LOS_PROBE")==0);
+    CHECK(!fx.t.ToggleFavorite("missing.feature"));CHECK(fx.t.ToggleFavorite("player.heal"));
+    CHECK(fx.t.IsFavorite("player.heal"));CHECK(fx.t.ToggleFavorite("player.heal"));CHECK(!fx.t.IsFavorite("player.heal"));
+    shvi::ui::Menu menu("VI TRAINER");fx.t.BuildMenu(menu);
+    CHECK(RootRow(menu,"Favorites & recent")>=0);
+    fx.t.HandleMenuKey(menu,0x73); // F4
+    fx.t.HandleMenuKey(menu,0x72);TypeText(fx,menu,"OBJECT");
+    CHECK(RowOf(menu,"Search objects / place at reticle")>=0);
+}
+void TestWardrobeResourceActions() {
+    using namespace trainer;
+    Fixture fx;g_deferResource=true;
+    g_results[H("VI_CAMERA_CONTEXT_TOKEN")]={42};
+    g_results[H("GET_ENTITY_MODEL")]={0x123456789abcdefULL};
+    g_results[H("_0xF3C87E2F9F2FF6B1")]={7};
+    g_results[H("_0xC4A66B60B1AB2291")]={1};
+    g_results[H("_0xE8D8030504D180D3")]={1};
+    CHECK(fx.t.Activate("wardrobe.save"));CHECK(Count("_0xF3C87E2F9F2FF6B1")==0);
+    CHECK(DispatchFakeResource());CHECK(Count("_0xF3C87E2F9F2FF6B1")==1);
+    const auto* copy=Last("_0xC4A66B60B1AB2291");CHECK(copy&&copy->args==(std::vector<std::uint64_t>{kPed.lo,kPed.hi,7}));
+    CHECK(fx.t.Activate("wardrobe.load"));CHECK(DispatchFakeResource());
+    const auto* apply=Last("_0xE8D8030504D180D3");CHECK(apply&&apply->args==(std::vector<std::uint64_t>{7,0,kPed.lo,kPed.hi,0,0,0}));
+    CHECK(fx.t.Activate("wardrobe.clear"));CHECK(DispatchFakeResource());CHECK(Count("_0x8D7FC24751107432")==1);
+    // A failing collection allocation never chains into copy/apply or repeats next frame.
+    const int copies=Count("_0xC4A66B60B1AB2291");g_faults.insert(H("_0xF3C87E2F9F2FF6B1"));
+    CHECK(fx.t.Activate("wardrobe.save"));CHECK(DispatchFakeResource());
+    CHECK(Count("_0xC4A66B60B1AB2291")==copies);
+    g_faults.clear();const int allocations=Count("_0xF3C87E2F9F2FF6B1");
+    CHECK(fx.t.Activate("wardrobe.save"));CHECK(!DispatchFakeResource());
+    CHECK(Count("_0xF3C87E2F9F2FF6B1")==allocations);
+    CHECK(fx.t.Activate("wardrobe.save"));fx.Frame(5000);CHECK(!DispatchFakeResource());
+}
+
 int main() {
+    TestEditorAndFavorites();
+    TestWardrobeResourceActions();
+    TestDeferredResourceBridge();
+    TestViseNativeFailureChains();
+    TestFreecamGuardStatus();
+    TestViseBridge();
+    TestViseCatalogIntegration();
     TestMetaTable();
     TestEveryNeedIsANamedNative();
     TestNothingBoundMeansNothingCalled();

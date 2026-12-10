@@ -25,6 +25,7 @@ bool CallTargetSeh(const NativeTarget* t, rage::NativeCallContext* ctx, rage::Ve
 }  // namespace
 
 NativeTarget Invoker::Lookup(std::uint64_t hash) {
+    if(faultsExhausted_||faulted_.count(hash))return {};
     if (auto it = cache_.find(hash); it != cache_.end()) return it->second;
     NativeTarget h = resolver_ ? resolver_(hash) : NativeTarget{};
     cache_.emplace(hash, h);  // negative results are cached too
@@ -60,8 +61,10 @@ std::uint64_t* Invoker::CallImpl(bool gated) {
     }
     if (!CallTargetSeh(&t, &ctx_, fixup_)) {
         ++faults_;
+        if(faulted_.size()<256)faulted_.insert(hash_);else faultsExhausted_=true;
+        cache_[hash_]={};
         std::memset(ret_, 0, sizeof(ret_));
-        SHVI_LOG("invoker: native 0x%016llX faulted (bad arguments?)", hash_);
+        SHVI_LOG("invoker: native 0x%016llX faulted; quarantined until restart", hash_);
         return ret_;
     }
     lastFailed_ = false;

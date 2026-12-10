@@ -1,4 +1,8 @@
-# VIctoryTrainer 2.1.5
+> **Current private preview: 2.2.0-resource-bridge2.** Read `RESOURCE-BRIDGE-HOTFIX.md` at the source root for the current implementation and validation limits. The material below describes earlier previews.
+
+# VIctoryTrainer 2.2.0 preview
+
+See the root README and RELEASE-NOTES.md for the VISE integration, optional data restrictions, and Classy installer.
 
 VIctoryTrainer is a Windows x64 Story Mode trainer for VIctory forks and Classy that support the
 ScriptHook VI hosted-start ABI (`victory_on_title_mapped`, ABI 1.7). It is a fork of
@@ -11,7 +15,7 @@ into the game folder; the installer refuses to.
 
 ## Install a built ZIP
 
-1. Extract `VIctoryTrainer-2.1.5-win64.zip` to an empty folder.
+1. Extract `VIctoryTrainer 2.2.0.zip` to an empty folder.
 2. Double-click `Install Trainer.cmd`. The installer picks the profile folder in this order:
    1. the folder you give it as an argument;
    2. `VICTORY_SCRIPTHOOK_DIR`;

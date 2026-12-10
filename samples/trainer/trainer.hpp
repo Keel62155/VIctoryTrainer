@@ -18,6 +18,7 @@
 #include <shvi/natives_full.hpp>
 #include <shvi/shvi.hpp>
 #include <shvi/ui.hpp>
+#include "world_editor.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -33,6 +34,11 @@
 #include <utility>
 #include <string>
 #include <vector>
+
+// VISE's original catalog headers, preserved byte-for-byte; see vise/LICENSE.
+#include "vise/leonida_landmarks.hpp"
+#include "vise/optional_catalogs.hpp"
+#include "vise/ped_catalog_data.hpp"
 
 namespace trainer {
 
@@ -84,8 +90,29 @@ struct NativeMeta {
 inline constexpr NativeMeta kNativeMeta[] = {
 #include <shvi/natives_meta.inc>
 };
+// VISE native aliases matched to the shipped SHVI table by 64-bit handler ID; experimental only.
+inline constexpr NativeMeta kViseExtraMeta[] = {
+    {"VI_CAMERA_CONTEXT_TOKEN", 3},
+    {"_0xF3C87E2F9F2FF6B1", 3},
+    {"_0xC4A66B60B1AB2291", 3},
+    {"_0xB50C7619AE6B8700", 3},
+    {"_0xE8D8030504D180D3", 3},
+    {"_0x445E49C55E96BD9E", 3},
+    {"_0x8D7FC24751107432", 3},
+
+    {"_0x080FFE81EDA3499E", 3},
+    {"_0x0AB768C90340657C", 3},
+    {"_0x18DF83E9A16B15F6", 3},
+    {"_0x317FC19343F91A7B", 3},
+    {"_0xBE0F39BFDF49C015", 3},
+    {"_0xCD0642905E055F22", 3},
+    {"_0xD619914E19AA62DD", 3},
+    {"_0xDDDB538E4C474272", 3},
+    {"_0xFC2FB742A0E6A6F3", 3},
+ };
 
 inline Conf ConfidenceOf(const char* name) {
+    for (const auto& m : kViseExtraMeta) if (std::strcmp(m.name, name)==0) return Conf::Guide;
     std::size_t lo = 0, hi = sizeof(kNativeMeta) / sizeof(kNativeMeta[0]);
     while (lo < hi) {
         std::size_t mid = (lo + hi) / 2;
@@ -153,6 +180,8 @@ inline ModelKey ModelOf(const Ref& r) {
 inline bool ModelQuery(std::string_view native, ModelKey m) {
     return (shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash(native), m) & 0xFF) != 0;
 }
+#include "vise/feature_bridge.hpp"
+#include "vise/wardrobe_bridge.hpp"
 
 // Creation through the script wrappers (runs 10-15): with every flag zero the wrapper returns a task and
 // nothing is created; with the flags a shipped script sets, the engine allocates a pooled object and
@@ -166,7 +195,7 @@ inline constexpr const char* kSpawnBlocked = "the ped is not created (flags zero
 inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creation through the script wrappers completes with the new entity once the task is pinned (ABI 1.7) and the model is the full 64-bit key";
 
 // VIctoryTrainer release this build belongs to (logged at start-up and with the availability dump).
-inline constexpr const char* kVictoryTrainerVersion = "2.1.5";
+inline constexpr const char* kVictoryTrainerVersion = "2.2.0-world-editor-preview1";
 
 enum class Category { Player, Weapons, Vehicle, Spawn, Teleport, Time, Weather, World, Misc, Skip, Money, Count };
 inline const char* CategoryName(Category c) {
@@ -292,6 +321,13 @@ public:
                 if (!f.missing.empty()) f.missing += ", ";
                 f.missing += "script_function_call (host ABI 1.6)";
             }
+            if(f.id=="vise.freecam" || f.id=="vise.jason" || f.id=="vise.lucia") {
+                const auto* api=shvi::api();
+                if(!api || !SHVI_API_HAS(api,resource_tick_request) || !api->resource_tick_request) {
+                    if(!f.missing.empty()) f.missing+=", ";
+                    f.missing+="resource_tick_request (host ABI 1.9)";
+                }
+            }
             f.available = f.missing.empty() && haveCore_ && f.weakest != Conf::Denied && (!f.blocked || settings.runBlocked);
             f.experimental = !f.checked && (f.guess || f.scriptCall || static_cast<int>(f.weakest) > static_cast<int>(Conf::Inferred));
         }
@@ -313,7 +349,11 @@ public:
         ctx_.dt = lastTick_ ? (now - lastTick_) / 1000.0f : 0.0f;
         ctx_.nowMs = now;
         lastTick_ = now;
-        if (!haveCore_) return;
+        if (!haveCore_) {
+            if(viseCamera_.active || viseCameraPending_) StopViseCamera();
+            if(viseSwitchTarget_) {viseSwitchTarget_=0;RequestCamera(true);}
+            return;
+        }
         ctx_.ped = A::PLAYER_PED_ID();
         ctx_.veh = Ref{};
         ctx_.inVehicle = false;
@@ -321,6 +361,11 @@ public:
             ctx_.veh = A::GET_VEHICLE_PED_IS_USING(ctx_.ped, false);
             ctx_.inVehicle = Valid(ctx_.veh);
         }
+        StepResourceWork();
+        StepViseCamera();
+        StepViseAmmo();
+        StepViseDrown();
+        StepEditor();
         if (Valid(registrationVehicle_)) StepRegistration();
         StepSpawnFollowUp();
         StepWaypoint();
@@ -356,6 +401,12 @@ public:
             return false;
         }
         if (!Valid(ctx_.ped)) return false;
+        if((viseCamera_.active || viseCameraPending_) && f.id.rfind("vise.",0)!=0 && (f.cat==Category::Teleport || f.id=="player.fly" || f.id=="player.freeze" || f.id=="player.strength")) StopViseCamera();
+        if(viseSwitchTarget_ && f.id.rfind("vise.",0)!=0 && (f.cat==Category::Teleport || f.cat==Category::Spawn || f.id=="player.fly" || f.id=="player.freeze")) {
+            viseSwitchTarget_=0; RequestCamera(true); Notify("Pending character switch cancelled by another action");
+        }
+        if(f.cat==Category::Spawn&&f.id.rfind("editor.",0)!=0&&editorSpawnPose_){editorSpawnPose_.reset();editorLoad_.clear();}
+        NoteRecent(f.id);
         f.lastApply = ctx_.nowMs;
         if (f.cat == Category::Teleport && f.kind == Kind::Action) Log("trainer: teleport action " + f.id);
         if (f.run) f.run(ctx_, f);
@@ -372,24 +423,39 @@ public:
         return Activate(*f);
     }
 
+    // Keep diagnostic/old settings compatibility but do not offer blocked or unavailable Skip/HUD actions.
+    bool VisibleInMenu(const Feature& f) const {
+        if (f.blocked && !settings.runBlocked) return false;
+        if (f.id == "vise.scenarios" && vise_menu::kScenarioCatalog.empty()) return false;
+        if (!f.available && (f.cat == Category::Skip || f.id == "misc.hidehud")) return false;
+        return true;
+    }
+
     // Menu order: each category's features under section headings (kSections), in that order; features the
     // table does not name follow at the end under "More". The pair's section is set on a group's first feature.
     struct Group { Category cat; const char* title; std::vector<const char*> ids; };
     static const std::vector<Group>& Sections() {
         using C = Category;
         static const std::vector<Group> kSections = {
+            {C::Misc,"VISE Freecam",{"vise.freecam","vise.camspeed","vise.camlook","vise.camfov"}},
+            {C::Spawn,"World Editor - setup",{"editor.catalog","editor.enabled","editor.gizmos","editor.snap","editor.grid","editor.range","editor.slot"}},
+            {C::Spawn,"World Editor - selection and transforms",{"editor.pick","editor.addpick","editor.selectall","editor.clear","editor.xp","editor.xn","editor.yp","editor.yn","editor.zp","editor.zn","editor.pitch","editor.roll","editor.yaw","editor.freeze","editor.visible","editor.collision"}},
+            {C::Spawn,"World Editor - creations",{"editor.duplicate","editor.attach","editor.detach","editor.undo","editor.redo","editor.save","editor.load","editor.cancel"}},
+            {C::Misc,"Freecam input",{"editor.mouse"}},
+            {C::Spawn,"VISE Object Editor",{"vise.proplift","vise.propworld","vise.objectnext","vise.objectstep","vise.objectangle","vise.objxp","vise.objxn","vise.objyp","vise.objyn","vise.objzp","vise.objzn","vise.objpitchp","vise.objpitchn","vise.objrollp","vise.objrolln","vise.objyawp","vise.objyawn","vise.objfreeze","vise.objcollision","vise.objvisible","vise.objground","vise.objdelete"}},
             {C::Player, "Health", {"player.god", "player.heal", "player.autoheal", "player.maxhealth", "player.regen", "player.vitals",
                                    "player.keepvitals", "player.vitalindex", "player.vitalvalue", "player.nodamage", "player.proofs",
                                    "player.onlyplayerdamage", "player.noragdoll", "player.suicide"}},
             {C::Player, "Wanted level", {"player.clearwanted", "player.neverwanted", "player.setwanted", "player.maxwanted",
                                          "player.wantedoff", "player.ignored", "player.policeignore"}},
-            {C::Player, "Abilities", {"player.stamina", "player.breath", "player.ability", "player.abilitycharge", "player.abilityfull",
+            {C::Player, "Abilities", {"vise.neverdrown", "player.stamina", "player.breath", "player.ability", "player.abilitycharge", "player.abilityfull",
                                       "player.abilityreset", "player.abilityoff", "player.accuracy"}},
             {C::Player, "Movement", {"player.strength", "player.fly", "player.moverate", "player.fastrun", "player.autowalk", "player.jump",
                                      "player.launch", "player.freeze", "player.nogravity", "player.entitygravity", "player.nocollision"}},
             {C::Player, "Appearance", {"player.invisible", "player.alpha", "player.model", "player.sweat", "player.clean", "player.extinguish"}},
-            {C::Player, "Story", {"player.bringsecond", "player.stoptasks"}},
-            {C::Weapons, "Ammo", {"weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
+            {C::Player, "Story", {"player.bringsecond", "vise.jason", "vise.lucia", "player.stoptasks"}},
+            {C::Player,"Outfit snapshots and companions",{"wardrobe.slot","wardrobe.save","wardrobe.load","wardrobe.clear","wardrobe.copy","companion.follow","companion.dismiss"}},
+            {C::Weapons, "Ammo", {"vise.explosiveammo", "vise.fireammo", "weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
                                   "weapon.setammo", "weapon.removeammo"}},
             {C::Weapons, "Weapons", {"weapon.search", "weapon.showhidden", "weapon.collection", "weapon.equip", "weapon.give", "weapon.bestcollection",
                                      "weapon.cancelcollection", "weapon.drop", "weapon.hide", "weapon.keepdrop", "weapon.allowinputs"}},
@@ -443,7 +509,7 @@ public:
             const char* head = g.title;
             for (const char* id : g.ids) {
                 Feature* f = Find(id);
-                if (!f || f->cat != cat) continue;
+                if (!f || f->cat != cat || !VisibleInMenu(*f)) continue;
                 out.emplace_back(head, f);
                 placed.push_back(f);
                 head = nullptr;
@@ -452,7 +518,7 @@ public:
         }
         const char* head = anyGroup ? "More" : nullptr;
         for (auto& f : features_) {
-            if (f.cat != cat || std::find(placed.begin(), placed.end(), &f) != placed.end()) continue;
+            if (f.cat != cat || !VisibleInMenu(f) || std::find(placed.begin(), placed.end(), &f) != placed.end()) continue;
             out.emplace_back(head, &f);
             head = nullptr;
         }
@@ -527,23 +593,34 @@ public:
         Page* pages[static_cast<int>(Category::Count)] = {};
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) pages[c] = &menu.AddPage(CategoryName(static_cast<Category>(c)));
         Page& set = menu.AddPage("SETTINGS");
+        editorCatalogPage_=&menu.AddPage("OBJECT CATALOG");
+        BuildEditorCatalog(menu);
         vehicleSearchPage_ = &menu.AddPage("VEHICLE SEARCH");
         BuildVehicleSearch(menu);
         weaponSearchPage_ = &menu.AddPage("WEAPON SEARCH");
         BuildWeaponSearch(menu);
+        scenarioPage_ = &menu.AddPage("SCENARIOS & EMOTES");
+        locationPage_ = &menu.AddPage("LEONIDA LOCATIONS");
+        pedPage_ = &menu.AddPage("NPC MODEL CATALOG");
         placesPage_ = &menu.AddPage("SAVED PLACES");  // 2.1.4
         namePage_ = &menu.AddPage("NAME THE PLACE");
         searchAllPage_ = &menu.AddPage("SEARCH ALL");
+        favoritesPage_=&menu.AddPage("FAVORITES & RECENT");BuildFavorites(menu);
         BuildPlaces(menu);
         BuildNamePage(menu);
+        BuildViseCatalog(Typing::Scenario, menu);
+        BuildViseCatalog(Typing::Location, menu);
+        BuildViseCatalog(Typing::Ped, menu);
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
             int total = 0, usable = 0;
             for (auto& f : features_)
-                if (static_cast<int>(f.cat) == c) { ++total; usable += Usable(f) ? 1 : 0; }
+                if (static_cast<int>(f.cat) == c && VisibleInMenu(f)) { ++total; usable += Usable(f) ? 1 : 0; }
+            if (!total) continue;
             char count[32];
             std::snprintf(count, sizeof(count), "%d/%d", usable, total);
             menu.Root().Submenu(CategoryTitle(static_cast<Category>(c)), *pages[c]).Tag(count, kTagCount).Hint(kHints[c]);
         }
+        menu.Root().Submenu("Favorites & recent",*favoritesPage_).Hint("F7 on a feature to add or remove a favorite");
         menu.Root().Submenu("Settings", set).Hint("Experimental features, remembered switches, status line");
         menu.Root().Submenu("Search all rows", *searchAllPage_).Hint("Type to find any row of any page. F3 or / opens it from any page");
         searchRootRow_ = static_cast<int>(menu.Root().Items().size()) - 1;
@@ -563,16 +640,27 @@ public:
                Notify("Waypoint teleport, weapon giving, money, Skip, Hide HUD, Super strength, Fly, saved places, search: KLVS and Z-ROX");
            })
             .Hint("Ported from Z-ROX by KLVS and the Z-ROX contributors (GPL-3.0-or-later). See NOTICE.md");
+        set.Button("VISE catalog and scenario features: letilav0 and contributors", [this] {
+            Notify("VISE, Kerosene contributors and shyncf-source: see NOTICE.md");
+        }).Hint("MIT VISE code; upstream catalog attribution in NOTICE.md");
         BuildSearchAll(menu);
     }
 
     // A feature's row. `found`: a row of the search page, tagged with the page it belongs to.
     void AddFeatureRow(shvi::ui::Page& p, Feature& f, shvi::ui::Menu& menu, bool found) {
         Feature* fp = &f;
-        if (f.id == "weapon.search") {
+        if (f.id == "editor.catalog") {
+            p.Submenu(f.label,*editorCatalogPage_);
+        } else if (f.id == "weapon.search") {
             p.Submenu(f.label, *weaponSearchPage_);  // 2.1.3: the weapon search page
         } else if (f.id == "tp.places") {
             p.Submenu(f.label, *placesPage_);  // 2.1.4: the saved places page
+        } else if (f.id == "vise.scenarios") {
+            p.Submenu(f.label, *scenarioPage_);
+        } else if (f.id == "vise.locations") {
+            p.Submenu(f.label, *locationPage_);
+        } else if (f.id == "vise.peds") {
+            p.Submenu(f.label, *pedPage_);
         } else switch (f.kind) {
             case Kind::Action:
                 p.Button(f.label, [this, fp, &menu] {
@@ -618,14 +706,18 @@ public:
     }
 
     // Pages that take typed text: the plugin keeps game controls off while one is open.
-    enum class Typing { None, Vehicle, Weapon, All, Name };
+    enum class Typing { None, Vehicle, Weapon, All, Name, Scenario, Location, Ped, Object };
     Typing TypingPage(const shvi::ui::Menu& menu) const {
         if (!menu.IsOpen()) return Typing::None;
         const shvi::ui::Page* p = &menu.Current();
+        if (editorCatalogPage_ && p==editorCatalogPage_) return Typing::Object;
         if (p == vehicleSearchPage_) return Typing::Vehicle;
         if (weaponSearchPage_ && p == weaponSearchPage_) return Typing::Weapon;
         if (searchAllPage_ && p == searchAllPage_) return Typing::All;
         if (namePage_ && p == namePage_) return Typing::Name;
+        if (scenarioPage_ && p == scenarioPage_) return Typing::Scenario;
+        if (locationPage_ && p == locationPage_) return Typing::Location;
+        if (pedPage_ && p == pedPage_) return Typing::Ped;
         return Typing::None;
     }
     bool IsVehicleSearchOpen(const shvi::ui::Menu& menu) const { return TypingPage(menu) == Typing::Vehicle; }
@@ -648,6 +740,11 @@ public:
     shvi::ui::Action HandleMenuKey(shvi::ui::Menu& menu, std::uint32_t key) {
         namespace ui = shvi::ui;
         const Typing before = TypingPage(menu);
+        if(menu.IsOpen()&&key==0x76) {
+            const auto& rows=menu.Current().Items();const auto cursor=menu.Cursor();
+            if(cursor>=0&&cursor<static_cast<int>(rows.size()))for(const auto& f:features_)if(rows[static_cast<std::size_t>(cursor)].label==f.label){ToggleFavorite(f.id);Notify(IsFavorite(f.id)?"Added to favorites":"Removed from favorites");break;}
+            BuildFavorites(menu);menu.RestorePath(menu.Path());return ui::Action::None;
+        }
         const ui::Page* pageBefore = menu.IsOpen() ? &menu.Current() : nullptr;
         const int cursorBefore = menu.IsOpen() ? menu.Cursor() : -1;
         if (menu.IsOpen() && IsSearchKey(key) && before == Typing::None) {
@@ -675,12 +772,16 @@ public:
         const auto action = before != Typing::None && key == kKeyEsc ? ui::Action::Back : keys.Map(key);
         menu.Handle(action);
         const Typing after = TypingPage(menu);
+        if(favoritesPage_&&menu.IsOpen()&& &menu.Current()==favoritesPage_)BuildFavorites(menu);
         if (after != before) {  // entering a typing page
             switch (after) {
+            case Typing::Object: BuildEditorCatalog(menu); break;
             case Typing::Vehicle: BuildVehicleSearch(menu); break;
             case Typing::Weapon: LoadWeaponCatalog(); BuildWeaponSearch(menu); break;  // read the game's catalog again
             case Typing::All: allQuery_.clear(); BuildSearchAll(menu); break;
             case Typing::Name: StartNaming(pageBefore == placesPage_ ? cursorBefore : -1); BuildNamePage(menu); break;
+            case Typing::Scenario: case Typing::Location: case Typing::Ped:
+                QueryOf(after).clear(); BuildViseCatalog(after, menu); break;
             case Typing::None: break;
             }
             if (after != Typing::None) menu.ResetCursor();
@@ -1290,6 +1391,7 @@ private:
                           static_cast<unsigned long long>(made.lo), static_cast<unsigned long long>(made.hi), static_cast<unsigned long long>(mdl), at.x, at.y, at.z);
             Log(m);
             lastSpawned_ = made;
+            if(watch_.kind==SHVI_ENTITY_OBJECT) TrackViseObject(made,watch_.model);
             EndWatch();
             return;
         }
@@ -1398,7 +1500,7 @@ private:
     }
     void SpawnObject(const Ctx& c, ModelKey model) {
         if (!model) { Log("trainer: no model selected"); return; }
-        Vec3 p = Ahead(c);
+        Vec3 p = editorSpawnPose_ ? editorSpawnPose_->position : Ahead(c);
         StartSpawnWatch(SHVI_ENTITY_OBJECT, model, p);
         std::uint64_t a[10] = {};
         a[0] = model;
@@ -1609,8 +1711,257 @@ private:
         status_ = b;
     }
 
+    vise_bridge::Camera viseCamera_;
+    vise_bridge::CameraInput viseInput_{};
+    std::vector<vise_bridge::Object> viseObjects_;
+    std::size_t viseObjectIndex_=0;
+    Ref viseCameraPed_{};
+    bool viseCameraPending_=false;
+    std::uint32_t viseCameraRequestedMs_=0, viseCameraLastServiceMs_=0;
+    bool viseCleanupWarned_=false;
+    std::uint32_t viseSwitchTarget_=0, viseSwitchRequestedMs_=0;
+    Ref viseSwitchPed_{};
+    bool viseSwitchFaulted_=false;
+    bool viseAmmoApplied_[2]{}, viseAmmoFaulted_[2]{};
+    vise_bridge::DrownProtection viseDrown_;
+    void StepViseDrown() {
+        auto* f=Find("vise.neverdrown");
+        if(Valid(viseDrown_.ped) && f && (!f->on || !Usable(*f) || !Valid(ctx_.ped))) {
+            if(f->available && !viseDrown_.faulted && !viseDrown_.restore()) Notify("Never drown cleanup failed; restart before retry");
+            f->on=false;
+        }
+    }
+    void ApplyViseAmmo(bool explosive,bool on) {
+        auto idx=explosive?0:1;
+        if(viseAmmoFaulted_[idx]) {if(auto* f=Find(explosive?"vise.explosiveammo":"vise.fireammo")) f->on=false;return;}
+        if(!vise_bridge::ammo_cheat(explosive,on)) {
+            viseAmmoFaulted_[idx]=true; viseAmmoApplied_[idx]=false;
+            if(auto* f=Find(explosive?"vise.explosiveammo":"vise.fireammo")) f->on=false;
+            Notify("VISE ammo native failed; disabled until restart");return;
+        }
+        viseAmmoApplied_[idx]=on;
+    }
+    void StepViseAmmo() {
+        for(int i=0;i<2;++i) {
+            auto* f=Find(i==0?"vise.explosiveammo":"vise.fireammo");
+            if(viseAmmoApplied_[i] && f && (!f->on || !Usable(*f) || !Valid(ctx_.ped))) {
+                // Only attempt cleanup when the corresponding native calls remain bound.
+                if(f->available) ApplyViseAmmo(i==0,false);
+                f->on=false;
+            }
+        }
+    }
+    bool ViseMovementConflict() { return FeatureOn("tp.noclip") || FeatureOn("player.fly") || FeatureOn("player.freeze") || FeatureOn("player.autowalk") || waypoint_.has_value(); }
+    static void ResourceCameraThunk(void* user) { static_cast<Trainer*>(user)->ResourceCameraStep(); }
+    struct ResourceWork { std::function<void()> run;Ref ped{};std::uint64_t owner=0;std::uint32_t started=0; } resourceWork_;
+    bool QueueResourceWork(std::function<void()> run,std::uint64_t owner=0) {
+        if(resourceWork_.run||viseSwitchTarget_||viseCameraPending_||viseCamera_.pendingStop||!Valid(ctx_.ped)||ctx_.inVehicle)return false;
+        resourceWork_={std::move(run),ctx_.ped,owner,clock_()};
+        if(RequestCamera()!=SHVI_OK){resourceWork_={};return false;}return true;
+    }
+    void StepResourceWork() {
+        if(!resourceWork_.run)return;
+        if(clock_()-resourceWork_.started>=5000u||!Valid(ctx_.ped)||!Same(ctx_.ped,resourceWork_.ped)||ctx_.inVehicle||RequestCamera()!=SHVI_OK){resourceWork_={};RequestCamera(true);Notify("Resource action cancelled: context changed or timed out");}
+    }
+    int RequestCamera(bool cancel=false) {
+        const auto* api=shvi::api();
+        if(!api || !SHVI_API_HAS(api,resource_tick_request) || !api->resource_tick_request) return SHVI_E_UNSUPPORTED;
+        return api->resource_tick_request(&ResourceCameraThunk,this,resourceWork_.run?resourceWork_.owner:(viseSwitchTarget_?0:viseCamera_.owner),cancel?1:0);
+    }
+    void StopViseCamera() {
+        viseCameraPending_=false;
+        if(auto* f=Find("vise.freecam")) f->on=false;
+        viseCameraPed_={};
+        if(viseCamera_.active) { viseCamera_.active=false; viseCamera_.pendingStop=true; viseCameraLastServiceMs_=clock_(); viseCleanupWarned_=false; }
+        if(viseCamera_.pendingStop) {
+            Notify("Freecam disabled; waiting for original script context to restore camera. Restart if view stays stuck.");
+            if(RequestCamera()!=SHVI_OK) Notify("Freecam cleanup callback unavailable; restart if view stays stuck");
+        } else {
+            RequestCamera(true);
+            if(viseCamera_.faulted) Notify(viseCamera_.error);
+        }
+    }
+    // Called only from the pre-interpreter resource callback, not ordinary Tick.
+    bool VisePlayerReady(Ref expected) {
+        const auto current=A::PLAYER_PED_ID();
+        if(!vise_bridge::call_ok() || !Valid(current) || !Same(current,expected)) return false;
+        if(!exists_("GET_VEHICLE_PED_IS_USING")) return false;
+        const auto vehicle=A::GET_VEHICLE_PED_IS_USING(current,false);
+        if(!vise_bridge::call_ok() || Valid(vehicle)) return false;
+        const bool switching=A::IS_PLAYER_SWITCH_IN_PROGRESS();
+        return vise_bridge::call_ok() && !switching;
+    }
+    void ResourceCameraStep() {
+        if(resourceWork_.run) {
+            auto work=std::move(resourceWork_);resourceWork_={};
+            if(clock_()-work.started>=5000u||!VisePlayerReady(work.ped)||(work.owner&&vise_bridge::camera_context()!=work.owner)){Notify("Resource action declined: invalid owner/player");return;}
+            work.run();return;
+        }
+        if(viseSwitchTarget_) {
+            const auto target=std::exchange(viseSwitchTarget_,0u);
+            const auto* feature=Find(target==0x072B3FF4u?"vise.jason":"vise.lucia");
+            if(!feature || !Usable(*feature) || clock_()-viseSwitchRequestedMs_>=5000u || !VisePlayerReady(viseSwitchPed_) || ViseMovementConflict() || watch_.active || follow_.active) {Notify("Character switch cancelled: game context changed");return;}
+            const auto message=vise_bridge::switch_character(viseSwitchPed_,target);
+            if(message.find("native fault/refusal")!=std::string::npos) viseSwitchFaulted_=true;
+            Notify(message);
+            return;
+        }
+        if(viseCamera_.pendingStop) {
+            viseCamera_.stop();
+            if(!viseCamera_.pendingStop) { viseCleanupWarned_=false; Notify(viseCamera_.faulted ? viseCamera_.error : "Freecam cleanup complete"); }
+            return;
+        }
+        auto* f=Find("vise.freecam");
+        if(!f || !f->on || !Usable(*f)) return;
+        if(!VisePlayerReady(viseCameraPed_) || ViseMovementConflict()) {
+            viseCameraPending_=false; f->on=false;
+            if(viseCamera_.active) {viseCamera_.active=false;viseCamera_.pendingStop=true;viseCameraLastServiceMs_=clock_();}
+            Notify("Freecam cancelled: game context changed");return;
+        }
+        if(viseCameraPending_) {
+            if(clock_()-viseCameraRequestedMs_>=5000u) return;
+            if(viseCamera_.start(Find("vise.camfov")->f)) {
+                viseCameraPending_=false; viseCameraLastServiceMs_=clock_();
+                Notify("Freecam enabled: close menu; WASD, Space/Ctrl, IJKL look");
+            } else if(viseCamera_.faulted) {
+                viseCameraPending_=false; f->on=false; Notify(viseCamera_.error);
+            }
+            return;
+        }
+        if(!viseCamera_.active) return;
+        const auto now=clock_();
+        const float dt=(now-viseCameraLastServiceMs_)/1000.0f;
+        viseCameraLastServiceMs_=now;
+        auto input=ctx_.menuOpen ? vise_bridge::CameraInput{} : viseInput_;
+        viseInput_.mousePitch=viseInput_.mouseYaw=0;
+        if(!viseCamera_.tick(input,dt,Find("vise.camspeed")->f,Find("vise.camlook")->f,Find("vise.camfov")->f)) {
+            f->on=false;
+            if(viseCamera_.active) {viseCamera_.active=false;viseCamera_.pendingStop=true;}
+            Notify(viseCamera_.error);
+        }
+        if(viseCamera_.active && vise_bridge::camera_context()==viseCamera_.owner) EditorResourceStep();
+    }
+    void StepViseCamera() {
+        if(viseSwitchTarget_) {
+            if(clock_()-viseSwitchRequestedMs_>=5000u || !Valid(ctx_.ped) || !Same(ctx_.ped,viseSwitchPed_) || ctx_.inVehicle || ViseMovementConflict() || watch_.active || follow_.active || RequestCamera()!=SHVI_OK) {
+                viseSwitchTarget_=0; RequestCamera(true); Notify("Character switch cancelled: resource context unavailable or state changed");
+            }
+            return;
+        }
+        if(viseCamera_.pendingStop) {
+            if(clock_()-viseCameraLastServiceMs_>=5000u || RequestCamera()!=SHVI_OK) {
+                // No endless retries or allocations after the original owner disappears.
+                RequestCamera(true);
+                if(!viseCleanupWarned_) {viseCleanupWarned_=true;Notify("Freecam original context lost; restart to restore view. Cleanup suspended.");}
+            }
+            return;
+        }
+        if(!viseCameraPending_ && !viseCamera_.active) return;
+        auto* f=Find("vise.freecam");
+        if(!f || !f->on || !Usable(*f) || !Valid(ctx_.ped) || !Same(viseCameraPed_,ctx_.ped) || ctx_.inVehicle || ViseMovementConflict() || A::IS_PLAYER_SWITCH_IN_PROGRESS() || !vise_bridge::call_ok()) {StopViseCamera();return;}
+        if(viseCameraPending_ && clock_()-viseCameraRequestedMs_>=5000u) {
+            StopViseCamera(); Notify("Freecam unavailable: no eligible interpreter resource context in 5 seconds. No camera creation attempted.");return;
+        }
+        if(viseCamera_.active && clock_()-viseCameraLastServiceMs_>=5000u) {StopViseCamera();Notify("Freecam owner no longer runs; requesting cleanup");return;}
+        if(RequestCamera()!=SHVI_OK) {StopViseCamera();Notify("Freecam resource callback unavailable; verify matched core and trainer");}
+    }
+    void TrackViseObject(Ref object,ModelKey model) {
+        if(!Valid(object) || !exists_("DOES_ENTITY_EXIST") || !exists_("IS_ENTITY_AN_OBJECT") || !exists_("GET_ENTITY_MODEL")) return;
+        if(!vise_bridge::remember_object(viseObjects_,object,model)) return;
+        viseObjectIndex_=viseObjects_.size()-1;
+        EditorTrack(object,model,true);
+        Notify("Object editor: task-confirmed object selected");
+    }
+    void PruneViseObjects() {
+        viseObjects_.erase(std::remove_if(viseObjects_.begin(),viseObjects_.end(),[](const auto& e){
+            return !vise_bridge::owned_object_alive(e);
+        }),viseObjects_.end());
+        if(viseObjects_.empty()) viseObjectIndex_=0;
+        else viseObjectIndex_=std::min(viseObjectIndex_,viseObjects_.size()-1);
+    }
+    vise_bridge::Object* ViseObject() {
+        PruneViseObjects();
+        if(viseObjects_.empty()) { Notify("Spawn an object first and wait for task confirmation"); return nullptr; }
+        return &viseObjects_[viseObjectIndex_];
+    }
+    #include "favorites.inc"
+    #include "world_editor_integration.inc"
+    #include "wardrobe_integration.inc"
+
+    void RegisterViseFeatures() {
+        using C=Category;
+        Toggle(C::Misc,"vise.freecam","VISE freecam",{"VI_CAMERA_CONTEXT_TOKEN", "GET_GAMEPLAY_CAM_COORD", "GET_GAMEPLAY_CAM_ROT", "CREATE_CAMERA_WITH_PARAMS", "DOES_CAM_EXIST", "SET_CAM_COORD", "SET_CAM_ROT", "SET_CAM_FOV", "SET_CAM_ACTIVE", "RENDER_SCRIPT_CAMS", "DESTROY_CAM", "CLEAR_FOCUS", "SET_FOCUS_POS_AND_VEL", "IS_PLAYER_SWITCH_IN_PROGRESS", "DISABLE_CONTROL_ACTION"},Hold::None,[this](Ctx& c,Feature& f){
+            if(!f.on) {StopViseCamera(); return;}
+            if(c.inVehicle || ViseMovementConflict() || A::IS_PLAYER_SWITCH_IN_PROGRESS()) {f.on=false; Notify("Exit vehicle, movement modes and character switch before freecam");return;}
+            if(viseCamera_.faulted || viseCamera_.pendingStop || viseSwitchTarget_) {f.on=false;Notify("Freecam locked until restart, cleanup or character switch completes");return;}
+            viseCameraPed_=c.ped;
+            viseCameraPending_=true; viseCameraRequestedMs_=c.nowMs;
+            Notify("Freecam waiting for pre-interpreter resource callback (5 second limit)");
+            if(RequestCamera()!=SHVI_OK) {StopViseCamera();Notify("Freecam resource callback unavailable; verify matched core and trainer");}
+        }).guess=true;
+        Float(C::Misc,"vise.camspeed","Freecam speed",{},30,5,150,5,[](Ctx&,Feature&){});
+        Float(C::Misc,"vise.camlook","Freecam look speed",{},90,30,180,15,[](Ctx&,Feature&){});
+        Float(C::Misc,"vise.camfov","Freecam FOV",{},60,20,110,5,[](Ctx&,Feature&){});
+        auto switchTo=[this](Ctx& c,std::uint32_t who){
+            if(viseSwitchFaulted_) {Notify("Character switch locked after native failure; restart before retry");return;}
+            if(c.inVehicle || viseCamera_.active || viseCameraPending_ || viseCamera_.pendingStop || viseSwitchTarget_ || resourceWork_.run || ViseMovementConflict() || watch_.active || follow_.active) {Notify("Stop active movement/spawn tasks and exit vehicle first");return;}
+            viseSwitchTarget_=who; viseSwitchPed_=c.ped; viseSwitchRequestedMs_=c.nowMs;
+            Notify("Character switch waiting for live script resource context");
+            if(RequestCamera()!=SHVI_OK) {viseSwitchTarget_=0;Notify("Character switch resource callback unavailable");}
+        };
+        Action(C::Player,"vise.jason","Switch to Jason (live nearby)",{"VI_CAMERA_CONTEXT_TOKEN", "VI_GET_PLAYER_CHARACTER_HASH", "_0xD619914E19AA62DD", "VI_GET_SECONDARY_PLAYER_PED", "_0xDDDB538E4C474272", "_0xCD0642905E055F22", "VI_GET_PERSISTENT_CHARACTER", "_GET_PERSCHAR_PED_INDEX", "DOES_ENTITY_EXIST", "_0x317FC19343F91A7B", "_0x0AB768C90340657C", "GET_ENTITY_COORDS", "IS_PLAYER_SWITCH_IN_PROGRESS"},[switchTo](Ctx& c,Feature&){switchTo(c,0x072B3FF4u);}).guess=true;
+        Action(C::Player,"vise.lucia","Switch to Lucia (live nearby)",{"VI_CAMERA_CONTEXT_TOKEN", "VI_GET_PLAYER_CHARACTER_HASH", "_0xD619914E19AA62DD", "VI_GET_SECONDARY_PLAYER_PED", "_0xDDDB538E4C474272", "_0xCD0642905E055F22", "VI_GET_PERSISTENT_CHARACTER", "_GET_PERSCHAR_PED_INDEX", "DOES_ENTITY_EXIST", "_0x317FC19343F91A7B", "_0x0AB768C90340657C", "GET_ENTITY_COORDS", "IS_PLAYER_SWITCH_IN_PROGRESS"},[switchTo](Ctx& c,Feature&){switchTo(c,0xD058819Fu);}).guess=true;
+        Toggle(C::Player,"vise.neverdrown","Never drown (VISE)",{"DOES_ENTITY_EXIST","GET_PED_CONFIG_FLAG","SET_PED_CONFIG_FLAG"},Hold::Frame,[this](Ctx& c,Feature& f){
+            if(viseDrown_.faulted) {f.on=false;Notify("Never drown locked until restart");return;}
+            if(!(f.on ? viseDrown_.apply(c.ped) : viseDrown_.restore())) {f.on=false;Notify("Never drown native failed; disabled until restart");}
+        }).guess=true;
+        // Native-only portion of VISE's persistent ammo features; reset-bit hooks are not imported.
+        Toggle(C::Weapons,"vise.explosiveammo","Explosive ammo (VISE)",{"_0xBE0F39BFDF49C015", "_0xFC2FB742A0E6A6F3"},Hold::Frame,[this](Ctx&,Feature& f){ApplyViseAmmo(true,f.on);}).guess=true;
+        Toggle(C::Weapons,"vise.fireammo","Fire ammo (VISE)",{"_0xBE0F39BFDF49C015", "_0x080FFE81EDA3499E"},Hold::Frame,[this](Ctx&,Feature& f){ApplyViseAmmo(false,f.on);}).guess=true;
+        // Original VISE verified prop catalog, using existing SHVI asynchronous creation rather than VISE's loader.
+        for(auto prop : {std::pair<ModelKey,const char*>{0x2C99CD370F6D3C78ULL,"Construction lift"}, {0x0C686280B006F6B0ULL,"World prop"}}) {
+            const auto id=prop.first==0x2C99CD370F6D3C78ULL?"vise.proplift":"vise.propworld";
+            auto& f=Action(C::Spawn,id,prop.second,{"GET_ENTITY_COORDS","GET_ENTITY_FORWARD_VECTOR","GET_ENTITY_MODEL","DOES_ENTITY_EXIST","IS_ENTITY_AN_OBJECT"},[this,prop](Ctx& c,Feature&){
+                if(watch_.active || retry_.active || viseObjects_.size()>=world_editor::MaxObjects || viseCamera_.active) {Notify("Wait for spawn, leave freecam, or delete an owned object first");return;} SpawnObject(c,prop.first);
+            }); f.scriptCall=true;f.guess=true;
+        }
+        const std::vector<const char*> own={"DOES_ENTITY_EXIST","IS_ENTITY_AN_OBJECT","GET_ENTITY_MODEL"};
+        auto objectAction=[&](const char* id,const char* label,std::vector<const char*> needs,std::function<void(vise_bridge::Object&)> fn){
+            needs.insert(needs.end(),own.begin(),own.end());
+            Action(C::Spawn,id,label,std::move(needs),[this,fn](Ctx&,Feature&){if(auto* e=ViseObject()) fn(*e);}).guess=true;
+        };
+        Action(C::Spawn,"vise.objectnext","Select next spawned object",own,[this](Ctx&,Feature&){if(ViseObject()){viseObjectIndex_=(viseObjectIndex_+1)%viseObjects_.size();Notify("Object "+std::to_string(viseObjectIndex_+1)+" / "+std::to_string(viseObjects_.size()));}});
+        Float(C::Spawn,"vise.objectstep","Object movement step (m)",{},0.5f,0.1f,10.0f,0.1f,[](Ctx&,Feature&){});
+        Float(C::Spawn,"vise.objectangle","Object rotation step (degrees)",{},15,1,90,1,[](Ctx&,Feature&){});
+        struct Axis{const char* id;const char* label;float x,y,z;};
+        for(auto ax:{Axis{"vise.objxp","Move object X+",1,0,0},Axis{"vise.objxn","Move object X-",-1,0,0},Axis{"vise.objyp","Move object Y+",0,1,0},Axis{"vise.objyn","Move object Y-",0,-1,0},Axis{"vise.objzp","Move object up",0,0,1},Axis{"vise.objzn","Move object down",0,0,-1}}) {
+            objectAction(ax.id,ax.label,{"GET_ENTITY_COORDS","SET_ENTITY_COORDS_NO_OFFSET"},[this,ax](auto& e){float d=Find("vise.objectstep")->f;if(!vise_bridge::nudge(e.handle,ax.x*d,ax.y*d,ax.z*d)) Notify("Object movement failed; no follow-up call");});
+        }
+        for(auto ax:{Axis{"vise.objpitchp","Rotate pitch +",1,0,0},Axis{"vise.objpitchn","Rotate pitch -",-1,0,0},Axis{"vise.objrollp","Rotate roll +",0,1,0},Axis{"vise.objrolln","Rotate roll -",0,-1,0},Axis{"vise.objyawp","Rotate yaw +",0,0,1},Axis{"vise.objyawn","Rotate yaw -",0,0,-1}}) {
+            objectAction(ax.id,ax.label,{"GET_ENTITY_ROTATION","SET_ENTITY_ROTATION"},[this,ax](auto& e){float d=Find("vise.objectangle")->f;if(!vise_bridge::rotate(e.handle,ax.x*d,ax.y*d,ax.z*d)) Notify("Object rotation failed; no follow-up call");});
+        }
+        objectAction("vise.objfreeze","Toggle object freeze",{"FREEZE_ENTITY_POSITION"},[this](auto& e){A::FREEZE_ENTITY_POSITION(e.handle,!e.frozen);if(vise_bridge::call_ok())e.frozen=!e.frozen;else Notify("Object freeze failed");});
+        objectAction("vise.objcollision","Toggle object collision",{"GET_ENTITY_COLLISION_DISABLED","SET_ENTITY_COLLISION"},[this](auto& e){const bool disabled=A::GET_ENTITY_COLLISION_DISABLED(e.handle);if(!vise_bridge::call_ok()){Notify("Object collision query failed");return;}A::SET_ENTITY_COLLISION(e.handle,disabled,true,false);if(!vise_bridge::call_ok()) Notify("Object collision update failed");});
+        objectAction("vise.objvisible","Toggle object visibility",{"IS_ENTITY_VISIBLE","SET_ENTITY_VISIBLE"},[this](auto& e){const bool visible=A::IS_ENTITY_VISIBLE(e.handle);if(!vise_bridge::call_ok()){Notify("Object visibility query failed");return;}A::SET_ENTITY_VISIBLE(e.handle,!visible);if(!vise_bridge::call_ok()) Notify("Object visibility update failed");});
+        objectAction("vise.objground","Place object on ground",{"PLACE_OBJECT_ON_GROUND_PROPERLY"},[this](auto& e){Notify(A::PLACE_OBJECT_ON_GROUND_PROPERLY(e.handle,true,false)?"Object placed on ground":"Ground placement declined");});
+        objectAction("vise.objdelete","Delete selected spawned object",{"_0x18DF83E9A16B15F6"},[this](auto& e){for(const auto& item:editor_.items())if(Same(item.handle,e.handle)){if(item.parent||std::any_of(editor_.items().begin(),editor_.items().end(),[&](const auto& child){return child.parent==item.id;})){Notify("Detach linked objects before deletion");return;}}vise_bridge::native::DELETE_ENTITY_DEFERRED(e.handle);Notify(vise_bridge::call_ok()?"Deletion requested; selection retained until entity disappears":"Object deletion failed; no retry attempted");});
+    }
     void Register() {
         using C = Category;
+        RegisterViseFeatures();
+        RegisterWorldEditor();
+        RegisterWardrobe();
+        // VISE catalog entry points; actions themselves run through existing native/host gates.
+        Action(C::Player, "vise.scenarios", "Search scenarios and emotes",
+               {"CLEAR_PED_TASKS_IMMEDIATELY", "GET_ENTITY_HEADING", "TASK_START_SCENARIO_IN_PLACE_HASH"},
+               [](Ctx&, Feature&) {}).guess = true;
+        Action(C::Teleport, "vise.locations", "Search Leonida locations",
+               {"START_PLAYER_TELEPORT", "IS_PLAYER_TELEPORT_ACTIVE", "GET_PLAYER_INDEX", "GET_ENTITY_HEADING"},
+               [](Ctx&, Feature&) {}).guess = true;
+        { auto& f = Action(C::Spawn, "vise.peds", "Search and spawn NPC models",
+               {"GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_HEADING"},
+               [](Ctx&, Feature&) {}); f.scriptCall = true; }
+
         const Ref none{};
 
         // ============================================================ PLAYER
@@ -3146,6 +3497,9 @@ public:
         bool jump = false;                  // Space was pressed since the last frame
     };
     void SetMoveInput(const MoveInput& in) { move_ = in; }
+    void SetViseCameraInput(const vise_bridge::CameraInput& in) { viseInput_=in; }
+    bool ViseCameraActive() const { return viseCamera_.active; }
+    bool ViseCameraOwnsInput() const {return viseCamera_.active||(viseCamera_.pendingStop&&clock_()-viseCameraLastServiceMs_<5000u)||viseCameraPending_;}
 
     // ---------------------------------------------------------------- 2.1.4: remembered settings and saved places
     // Z-ROX keeps its switches and saved places between sessions (settings.toml); here they are two text files in
@@ -3162,10 +3516,12 @@ public:
         std::string text;
         if (ReadText(storageDir_ + "trainer_places.txt", text)) LoadPlacesText(text);
         if (ReadText(storageDir_ + "trainer_settings.txt", text)) LoadSettingsText(text);
+        if(ReadText(storageDir_+"trainer_favorites.txt",text))LoadFavorites(text);
         lastSettings_ = SettingsText();
     }
     // Writes trainer_settings.txt when what it would hold changed. Returns whether it wrote.
     bool SaveSettingsIfChanged() {
+        SaveFavorites();
         if (storageDir_.empty()) return false;
         std::string text = SettingsText();
         if (text == lastSettings_) return false;
@@ -3183,6 +3539,7 @@ public:
     // invisible, fly, no-clip, paused game or clock, game speed, fleeing), a few values the held switches use,
     // and Fast-forward the opening scenes. Vehicle, spawn and teleport switches belong to the moment.
     bool Remembered(const Feature& f) const {
+        if(f.id.rfind("editor.",0)==0||f.id.rfind("wardrobe.",0)==0||f.id.rfind("companion.",0)==0) return false;
         static const char* const kValues[] = {"tp.step", "world.radius", "spawn.distance", "player.moverate", "time.scale",
                                               "weather.type", "weapon.ammotype", "veh.boostspeed", "world.traffic", "world.peds",
                                               "money.amount", "money.bankstep"};
@@ -3195,7 +3552,7 @@ public:
                 if (f.id == id) return true;
             return false;
         };
-        if (f.blocked || f.kind == Kind::Action) return false;
+        if (f.blocked || f.kind == Kind::Action || f.id.rfind("vise.",0)==0) return false;
         if (f.kind != Kind::Toggle) return in(kValues);
         if (in(kNever) || f.cat == Category::Vehicle || f.cat == Category::Spawn || f.cat == Category::Teleport) return false;
         return f.hold != Hold::None || in(kOnce);
@@ -3327,7 +3684,10 @@ private:
         if (!f) return false;
         out.clear();
         char buf[4096];
-        for (std::size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) {
+            if(out.size()+n>world_editor::MaxFileBytes){std::fclose(f);out.clear();return false;}
+            out.append(buf,n);
+        }
         std::fclose(f);
         return true;
     }
@@ -3341,8 +3701,13 @@ private:
             std::remove(tmp.c_str());
             return false;
         }
-        std::remove(path.c_str());
-        return std::rename(tmp.c_str(), path.c_str()) == 0;
+        const std::string backup=path+".backup";
+        bool hadOld=false;
+        if(auto* old=std::fopen(path.c_str(),"rb")){std::fclose(old);hadOld=true;}
+        if(hadOld){std::remove(backup.c_str());if(std::rename(path.c_str(),backup.c_str())!=0){std::remove(tmp.c_str());return false;}}
+        if(std::rename(tmp.c_str(),path.c_str())==0)return true;
+        if(hadOld)std::rename(backup.c_str(),path.c_str());
+        std::remove(tmp.c_str());return false;
     }
     void SavePlaces() {
         if (!storageDir_.empty() && !WriteText(storageDir_ + "trainer_places.txt", PlacesText()))
@@ -3463,15 +3828,20 @@ private:
         case Typing::Weapon: return weaponQuery_;
         case Typing::All: return allQuery_;
         case Typing::Name: return nameQuery_;
+        case Typing::Scenario: return scenarioQuery_;
+        case Typing::Location: return locationQuery_;
+        case Typing::Ped: return pedQuery_;
         default: return vehicleQuery_;
         }
     }
     void RebuildTyping(Typing t, shvi::ui::Menu& menu) {
         switch (t) {
+        case Typing::Object: BuildEditorCatalog(menu); break;
         case Typing::Vehicle: BuildVehicleSearch(menu); break;
         case Typing::Weapon: BuildWeaponSearch(menu); break;
         case Typing::All: BuildSearchAll(menu); break;
         case Typing::Name: BuildNamePage(menu); break;
+        case Typing::Scenario: case Typing::Location: case Typing::Ped: BuildViseCatalog(t, menu); break;
         case Typing::None: break;
         }
         menu.ResetCursor();
@@ -3494,6 +3864,86 @@ private:
         }
         return key.find(q) != std::string::npos ? 3 : -1;
     }
+    // Source reuse: VISE trainer.cpp build_self_scenarios_all_page, adapted to SHVI calls.
+    // Catalogs are searched only when their page is open; no per-frame scanning or thousands of Feature objects.
+    void BuildViseCatalog(Typing t, shvi::ui::Menu& menu) {
+        auto* target = t == Typing::Scenario ? scenarioPage_ : t == Typing::Location ? locationPage_ : pedPage_;
+        if (!target) return;
+        auto& page = *target;
+        page.ClearItems();
+        const auto q = SearchKey(QueryOf(t));
+        page.SetSearchBar(q.empty() ? "Type a name or category" : "Search: " + QueryOf(t));
+        const char* id = t == Typing::Scenario ? "vise.scenarios" : t == Typing::Location ? "vise.locations" : "vise.peds";
+        Feature* gate = Find(id);
+        const bool usable = gate && Usable(*gate);
+        if (!usable) page.Section("Not available: required natives or experimental settings");
+        if (t == Typing::Scenario && !vise_menu::kScenarioCatalog.empty()) {
+            page.Button("Stop current scenario / clear tasks", [this, gate] {
+                if (!gate || !Usable(*gate) || !Valid(ctx_.ped) || ctx_.inVehicle) return;
+                A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, false);
+            }).Hint("Free roam only; avoid missions and cutscenes").Dim(!usable);
+        }
+        std::size_t matches = 0, shown = 0;
+        auto match = [&](const std::string& name, const std::string& category) {
+            if (!q.empty() && SearchKey(name).find(q) == std::string::npos && SearchKey(category).find(q) == std::string::npos) return false;
+            ++matches;
+            if (shown >= kMaxSearchRows) return false;
+            ++shown;
+            return true;
+        };
+        if (t == Typing::Scenario) {
+            for (const auto& entry : vise_menu::kScenarioCatalog) {
+                std::string category = entry.category;
+                for (const auto& cat : vise_menu::kScenarioCategories)
+                    if (category == cat.id) { category += " " + std::string(cat.label); break; }
+                if (!match(std::string(entry.display) + " " + entry.raw_name, category)) continue;
+                page.Button(entry.display, [this, gate, entry, &menu] {
+                    if (!gate || !Usable(*gate) || !Valid(ctx_.ped)) return;
+                    if (ctx_.inVehicle) { Notify("Exit your vehicle before starting a scenario"); return; }
+                    A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, false);
+                    const float heading = A::GET_ENTITY_HEADING(ctx_.ped);
+                    A::TASK_START_SCENARIO_IN_PLACE_HASH(ctx_.ped, entry.hash, -1, true, 0u,
+                        std::isfinite(heading) ? heading : 0.0f, false);
+                    Notify(std::string("Scenario requested: ") + entry.display);
+                    menu.SetOpen(false);
+                }).Hint("Experimental: free roam only").Dim(!usable);
+            }
+        } else if (t == Typing::Location) {
+            // Use the existing streamed teleport wrapper, not VISE's incompatible ground-sweep engine.
+            auto add = [&](const char* name, const char* category, float x, float y, float z, float heading) {
+                if (!match(name, category)) return;
+                char info[120];
+                std::snprintf(info, sizeof(info), "%s | %.1f, %.1f, %.1f", category, x, y, z);
+                page.Button(name, [this, gate, x, y, z, heading, &menu] {
+                    if (!gate || !Usable(*gate) || !Valid(ctx_.ped)) return;
+                    if (ctx_.inVehicle) { Notify("Exit your vehicle before teleporting"); return; }
+                    StreamTeleport(ctx_, V(x, y, z), heading);
+                    menu.SetOpen(false);
+                }).Hint(info).Dim(!usable);
+            };
+            for (const auto& e : vise_menu::kTeleportPresets) add(e.name, e.section, e.x, e.y, e.fallback_z, e.heading);
+            for (const auto& e : vise_menu::kWorldPoiCatalog) {
+                std::string category = e.category;
+                for (const auto& cat : vise_menu::kWorldPoiCategories)
+                    if (category == cat.id) { category += " " + std::string(cat.label); break; }
+                add(e.name, category.c_str(), e.x, e.y, e.z, 0.0f);
+            }
+        } else {
+            for (const auto& e : vise_menu::ped_catalog::kPedCatalog) {
+                const auto& cats = vise_menu::ped_catalog::kPedCategories;
+                const char* category = e.category_idx < cats.size() ? cats[e.category_idx].name : "NPC";
+                if (!match(e.name, category)) continue;
+                page.Button(e.name, [this, gate, e, &menu] {
+                    if (!gate || !Usable(*gate) || !Valid(ctx_.ped)) return;
+                    SpawnPed(ctx_, e.model_hash64);
+                    menu.SetOpen(false);
+                }).Hint(std::string(category) + " | Spawn NPC, not change protagonist").Dim(!usable);
+            }
+        }
+        if (!matches) page.Section("No matching entries");
+        else if (matches > shown) page.Section("Showing first 60; type more to narrow results");
+    }
+
     void BuildSearchAll(shvi::ui::Menu& menu) {
         if (!searchAllPage_) return;
         auto& page = *searchAllPage_;
@@ -3511,6 +3961,7 @@ private:
         };
         std::vector<Hit> hits;
         for (Feature& f : features_) {
+            if (!VisibleInMenu(f)) continue;
             int r = RankLabel(f.label, q);
             if (r < 0 && (SearchKey(SectionOf(f)).find(q) != std::string::npos || SearchKey(CategoryTitle(f.cat)).find(q) != std::string::npos)) r = 4;
             if (r < 0 && SearchKey(f.id).find(q) != std::string::npos) r = 5;
@@ -3522,7 +3973,7 @@ private:
             if (r < 0 && SearchKey("settings").find(q) != std::string::npos) r = 4;
             if (r >= 0) hits.push_back({r + 1, nullptr, static_cast<int>(i)});  // settings after equal feature matches
         }
-        std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.rank < b.rank; });
+        std::stable_sort(hits.begin(), hits.end(), [this](const Hit& a, const Hit& b) { if(a.rank!=b.rank)return a.rank<b.rank;return a.f&&IsFavorite(a.f->id)&&(!b.f||!IsFavorite(b.f->id)); });
         int shown = 0;
         if (vehicleSearchPage_ && RankLabel("Search vehicles", q) >= 0) {
             page.Submenu("Search vehicles", *vehicleSearchPage_).Tag("Spawn", kTagCount).Hint("Spawn / Models:  type a model name or hex ID");
@@ -3787,6 +4238,10 @@ private:
     std::vector<ModelKey> models_;
     shvi::ui::Page* vehicleSearchPage_ = nullptr;
     std::string vehicleQuery_;
+    shvi::ui::Page* scenarioPage_ = nullptr;
+    shvi::ui::Page* locationPage_ = nullptr;
+    shvi::ui::Page* pedPage_ = nullptr;
+    std::string scenarioQuery_, locationQuery_, pedQuery_;
     Slot slots_[kSlots]{};
     Ctx ctx_;
     std::optional<WaypointLanding> waypoint_;

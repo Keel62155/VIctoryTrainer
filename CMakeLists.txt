@@ -25,6 +25,14 @@ set(CMAKE_C_STANDARD 11)
 # Static CRT: nothing extra to install into the game folder.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+# Remove local source/user paths from compiled __FILE__ strings and CodeView records.
+file(TO_CMAKE_PATH "$ENV{USERPROFILE}" SHVI_USER_PATH)
+add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/experimental:deterministic> "/pathmap:${CMAKE_SOURCE_DIR}=VIctoryTrainer")
+if(SHVI_USER_PATH)
+  add_compile_options("/pathmap:${SHVI_USER_PATH}=user")
+endif()
+add_link_options("/PDBALTPATH:%_PDB%")
+option(SHVI_PUBLIC_CATALOGS "Exclude optional data with unconfirmed redistribution rights" ON)
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 
 # ---------------------------------------------------------------- MinHook (pinned)
@@ -112,6 +120,9 @@ shvi_add_mod(hello_engine SOURCES samples/hello_engine/hello_engine.c NO_INSTALL
 shvi_add_mod(menu_demo SOURCES samples/menu_demo/menu_demo.cpp NO_INSTALL)
 # The trainer: mod-menu logic on the generated NativeDB wrappers (sdk/include/shvi/natives_full.hpp).
 shvi_add_mod(trainer SOURCES samples/trainer/trainer_main.cpp NO_INSTALL)
+if(SHVI_PUBLIC_CATALOGS)
+  target_compile_definitions(trainer PRIVATE SHVI_PUBLIC_CATALOGS=1)
+endif()
 # VIctoryTrainer: the launcher's world density and draw distance plugin (Classy bundles it with the trainer).
 shvi_add_mod(victory_density SOURCES victorytrainer/plugins/victory_density.c NO_INSTALL)
 
@@ -120,6 +131,9 @@ include(cmake/engine.cmake)
 
 enable_testing()
 add_executable(shvi_trainer_tests tests/trainer_tests.cpp)
+if(SHVI_PUBLIC_CATALOGS)
+  target_compile_definitions(shvi_trainer_tests PRIVATE SHVI_PUBLIC_CATALOGS=1)
+endif()
 target_include_directories(shvi_trainer_tests PRIVATE sdk/include)
 target_compile_options(shvi_trainer_tests PRIVATE /bigobj)
 add_test(NAME trainer_logic COMMAND shvi_trainer_tests)
@@ -250,3 +264,8 @@ add_test(NAME overlay_warp_early COMMAND shvi_overlay_warp early)
 foreach(mode late fp16 fault drawfault closefault disable stale recreate)
   add_test(NAME overlay_warp_${mode} COMMAND shvi_overlay_warp ${mode})
 endforeach()
+
+# Bounded editor codec/state tests do not require a game or native runtime.
+add_executable(shvi_world_editor_tests tests/world_editor_tests.cpp)
+target_include_directories(shvi_world_editor_tests PRIVATE sdk/include)
+add_test(NAME world_editor COMMAND shvi_world_editor_tests)

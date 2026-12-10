@@ -7,3 +7,7 @@ platforms/ps5/work/
 platforms/ps5/build/
 platforms/ps5/payload/build/
 *.elf
+
+# Optional local VISE data: upstream redistribution permission not confirmed
+/samples/trainer/vise/scenario_catalog.hpp
+/samples/trainer/vise/world_poi_catalog.hpp

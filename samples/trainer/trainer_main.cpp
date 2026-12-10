@@ -59,7 +59,10 @@ void OnKey(std::uint32_t vk, int isDown, void*) {
     static const shvi::ui::KeyMap keys;
     if (!isDown) return;
     const auto action = keys.Map(vk);
-    const bool textKey = g_menuOpen.load() && (trainer::Trainer::IsVehicleQueryKey(vk) || vk == 0x1B || trainer::Trainer::IsSearchKey(vk));
+    const bool open=g_menuOpen.load();
+    if (!open && action!=shvi::ui::Action::Open) return;
+    if (was && (action==shvi::ui::Action::Open || action==shvi::ui::Action::Select)) return;
+    const bool textKey = open && (trainer::Trainer::IsVehicleQueryKey(vk) || vk == 0x1B || trainer::Trainer::IsSearchKey(vk) || vk==0x76);
     if (action == shvi::ui::Action::None && !textKey) return;
     std::lock_guard lock(g_inputMutex);
     if (g_pendingInput.size() < 64) g_pendingInput.push_back(vk);
@@ -221,7 +224,7 @@ struct CommandFile {
 
 void ScriptMain(void*) {
     using namespace shvi;
-    trainer::Trainer t;
+    static trainer::Trainer t;  // resource callback user pointer remains valid for process lifetime
     ui::Style style;
     style.maxVisible = 16;
     vi::EngineBackend backend;
@@ -251,6 +254,12 @@ void ScriptMain(void*) {
     }
     // 2.1.4: remembered switches and values (trainer_settings.txt) and saved places (trainer_places.txt).
     t.SetStorageDir(shviDir);
+    { // User-supplied named objects; bounded, no unlicensed game-derived catalog.
+        std::vector<std::string> rows;ReadLines(shviDir+"trainer_objects.txt",rows);
+        std::vector<std::pair<trainer::ModelKey,std::string>> entries;
+        for(const auto& row:rows) {if(row.empty()||row[0]=='#'||row.size()>160)continue;const auto hash=trainer::ParseHashEntry(row);if(hash)entries.emplace_back(hash,row);if(entries.size()>=2048)break;}
+        t.SetObjectCatalog(entries);
+    }
 
     std::vector<AutoStep> autorun = LoadAutorun(shviDir);
     CommandFile commands;
@@ -268,6 +277,7 @@ void ScriptMain(void*) {
     // 2.1.3: after a search page closes, the game's controls stay off until the keys held at that moment
     // are released (at most a second), so the Enter or Esc that closed it never reaches the game.
     bool wasSearching = false;
+    bool wasEditorClick=false;
     std::uint32_t releaseUntil = 0;
     std::vector<std::uint32_t> heldAtClose;
     int lastUsable = -1, keyLog = 0;
@@ -314,7 +324,27 @@ void ScriptMain(void*) {
                 in.fast = down(0x10) || down(0xA0) || down(0xA1);
                 in.jump = jumps > 0;
             }
-            t.SetMoveInput(in);
+            t.SetMoveInput(t.ViseCameraActive() ? trainer::Trainer::MoveInput{} : in);
+            trainer::vise_bridge::CameraInput cam;
+            if (!menu->IsOpen() && !t.IsSearchOpen(*menu)) {
+                cam.ahead=in.ahead; cam.side=in.side;
+                cam.up=static_cast<float>((down(0x20)||down('E'))-(down(0x11)||down('Q')));
+                cam.pitch=static_cast<float>(down('I')-down('K'));
+                cam.yaw=static_cast<float>(down('J')-down('L'));
+                cam.fast=in.fast; cam.slow=down(0x12); cam.resetRoll=down('R');
+            }
+            if(SHVI_API_HAS(api(),mouse_delta_read)&&api()->mouse_delta_read) {
+                std::int32_t dx=0,dy=0;api()->mouse_delta_read(&dx,&dy);
+                auto* mouse=t.Find("editor.mouse");
+                if(mouse&&mouse->on&&t.ViseCameraActive()&&!menu->IsOpen()) {
+                    cam.mouseYaw=-std::clamp(dx,-500,500)*0.002f;
+                    cam.mousePitch=-std::clamp(dy,-500,500)*0.002f;
+                }
+            }
+            const bool click=down(0x01);
+            if(click&&!wasEditorClick&&t.EditorControlsActive()&&!menu->IsOpen())t.EditorPick(down(0x10)||down(0xA0)||down(0xA1));
+            wasEditorClick=click;
+            t.SetViseCameraInput(cam);
         }
         t.Tick(menu->IsOpen());
 
@@ -339,6 +369,7 @@ void ScriptMain(void*) {
         if (trainer::Valid(t.Context().ped)) commands.Step(t, now);
 
         while (const auto key = PopMenuKey()) {
+            if (!menu->IsOpen() && key!=ui::vk::F4) continue;
             const auto a = t.HandleMenuKey(*menu, key);
             g_menuOpen.store(menu->IsOpen());
             if (a != ui::Action::None && keyLog < 60) {  // log the first navigation events
@@ -371,8 +402,10 @@ void ScriptMain(void*) {
                 releasing = false;
             }
         }
+        if(SHVI_API_HAS(api(),input_capture)&&api()->input_capture)
+            api()->input_capture((menu->IsOpen()||releasing||t.ViseCameraOwnsInput())?1:0);
         if (menu->IsOpen() || releasing) vi::DisableMenuControls();
-        if (searching || releasing) t.BlockGameplayControls();
+        if (searching || releasing || t.ViseCameraActive()) t.BlockGameplayControls();
 
         if ((t.settings.showStatus || t.HasNotice()) && !t.Status().empty()) {  // a small dark pill at the top left
             ui::DrawCmd bg, d;
@@ -397,6 +430,7 @@ void ScriptMain(void*) {
             backend.Draw(edge);
             backend.Draw(d);
         }
+        t.DrawEditor(backend);
         ui::Submit(backend, menu->Layout(style));
         wait(0);
     }

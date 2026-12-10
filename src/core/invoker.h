@@ -22,6 +22,7 @@
 #include <functional>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 
 #pragma warning(disable : 4324)  // padding from alignas buffers is intended
 
@@ -74,6 +75,7 @@ public:
     // As Begin() resolves it: through the crossmap first. Quiet (no "not registered" log line).
     bool HasMapped(std::uint64_t hash) {
         std::uint64_t h = crossmap_ ? crossmap_->Map(hash) : hash;
+        if(faultsExhausted_||faulted_.count(h))return false;
         if (auto it = cache_.find(h); it != cache_.end()) return it->second.Valid();
         return resolver_ ? resolver_(h).Valid() : false;
     }
@@ -120,6 +122,8 @@ private:
     const Crossmap* crossmap_ = nullptr;
     const Denylist* denylist_ = nullptr;
     std::unordered_map<std::uint64_t, NativeTarget> cache_;
+    std::unordered_set<std::uint64_t> faulted_; // session quarantine; not cleared by cache refresh
+    bool faultsExhausted_=false;
 
     std::uint64_t hash_ = 0, requestedHash_ = 0;
     alignas(16) std::uint64_t args_[kMaxArgs] = {};

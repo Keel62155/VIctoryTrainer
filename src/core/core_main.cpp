@@ -24,6 +24,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <iterator>
@@ -36,6 +37,12 @@
 namespace shvi {
 namespace {
 
+struct ResourceJob {
+    shvi_tick_fn fn = nullptr;
+    void* user = nullptr;
+    HMODULE module = nullptr;
+    std::uint64_t expires = 0;
+};
 struct Core {
     HostInfo host;
     std::unique_ptr<GameProfile> profile;
@@ -45,6 +52,9 @@ struct Core {
     Crossmap crossmap;
     Denylist denylist;
     CallbackList<> tickCallbacks;              // ABI 1.1 tick_register
+    std::mutex resourceMutex;
+    ResourceJob resourceJob;
+    std::atomic<bool> resourceAvailable{false};
     ReadyGate ready;                           // T2.6: game in play + guard
     CallbackList<std::uint32_t, int> keys;     // keyboard_register
     std::atomic<HWND> window{nullptr};
@@ -63,11 +73,47 @@ struct Core {
 };
 Core* g = nullptr;
 alignas(16) std::uint64_t g_zero[4] = {};
+thread_local bool t_nativeLastOk = false;
 thread_local bool t_inTickCallback = false;  // natives allowed, WAIT not
+
+// Optional trainer/TrueKeys input ownership. Timestamped window property means
+// an unloaded/faulted plugin cannot permanently hold gameplay input hostage.
+std::atomic<ULONGLONG> g_captureUntil{0};
+std::atomic<int> g_mouseX{0},g_mouseY{0};
+constexpr wchar_t kInputOwner[]=L"VIctoryTrainer.InputCaptureUntil";
+void ApiInputCapture(int capture) {
+    if(!g)return;
+    const auto now=GetTickCount64();
+    const auto until=(capture&&!g->guard.Latched())?now+250:0;
+    const auto old=g_captureUntil.exchange(until);
+    if(!until||old<=now){g_mouseX=0;g_mouseY=0;}
+    if(const auto window=g->window.load()) {
+        if(until)SetPropW(window,kInputOwner,reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(until)));
+        else RemovePropW(window,kInputOwner);
+    }
+}
+int ApiMouseDeltaRead(std::int32_t* x,std::int32_t* y) {
+    if(!x||!y)return SHVI_E_INVALID_ARG;
+    *x=g_mouseX.exchange(0);*y=g_mouseY.exchange(0);return SHVI_OK;
+}
 
 // ------------------------------------------------------------------ keyboard
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     auto orig = reinterpret_cast<WNDPROC>(g->origWndProc.load());
+    if(msg==WM_KILLFOCUS) {
+        ApiInputCapture(0);
+        for(unsigned key=1;key<256;++key)g->keys.Run(key,0);
+    }
+    if(msg==WM_INPUT && GetTickCount64()<g_captureUntil.load()) {
+        RAWINPUT raw{};UINT bytes=sizeof(raw);
+        if(GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))!=UINT(-1)
+           &&raw.header.dwType==RIM_TYPEMOUSE&&!(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)) {
+            g_mouseX.fetch_add(std::clamp<LONG>(raw.data.mouse.lLastX,-32768,32768));
+            g_mouseY.fetch_add(std::clamp<LONG>(raw.data.mouse.lLastY,-32768,32768));
+        }
+    }
+    if((msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP||msg==WM_RBUTTONDOWN||msg==WM_RBUTTONUP)&&!g->guard.Latched())
+        g->keys.Run((msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)?VK_LBUTTON:VK_RBUTTON,(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)?1:0);
     if (auto ev = TranslateKeyMessage(msg, w, l); ev && !g->guard.Latched())
         g->keys.Run(ev->vk, ev->down ? 1 : 0);
     return g->windowAnsi ? CallWindowProcA(orig, hwnd, msg, w, l) : CallWindowProcW(orig, hwnd, msg, w, l);
@@ -87,6 +133,8 @@ void TryInstallKeyboardHook() {
     HWND hwnd = nullptr;
     EnumWindows(FindMainWindow, reinterpret_cast<LPARAM>(&hwnd));
     if (!hwnd) return;
+    RAWINPUTDEVICE mouse{1,2,0,hwnd};
+    RegisterRawInputDevices(&mouse,1,sizeof(mouse)); // same target as host; no NOLEGACY/exclusive mode
     g->windowAnsi = !IsWindowUnicode(hwnd);  // keep an ANSI window ANSI
     // Publish the original proc BEFORE swapping it in: the window thread may
     // deliver a message to HookedWndProc as soon as the swap happens.
@@ -169,6 +217,44 @@ void OnTick() {  // game script thread, once per frame
     else draw::FinishTick(true);
 }
 
+// One bounded callback, outside fibers. The profile serializes this with OnTick.
+// The callback may use native_call but not WAIT / script VM calls.
+thread_local bool t_inResourceCallback = false;
+bool RunResourceJobSeh(shvi_tick_fn fn, void* user) {
+    __try { fn(user); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void OnResourceTick() {
+    if (!g) return;
+    ResourceJob job;
+    {
+        std::lock_guard lock(g->resourceMutex);
+        job = g->resourceJob;
+        g->resourceJob = {};
+    }
+    if (!job.fn || GetTickCount64() >= job.expires || g->guard.Latched() ||
+        !g->guard.Allowed() || !g->ready.Open()) return;
+    // Recheck game state, without advancing the 30-tick arming counter.
+    const auto mode=g->profile->QueryMode(*g->invoker);
+    if (mode != GameMode::Offline) {
+        g->guard.Report(mode);
+        if (g->guard.Latched()) { g->scheduler.KillAll(); OverlayOffForLatch(); }
+        return;
+    }
+    if (g->profile->GameReady() != Readiness::Ready) return;
+    t_inResourceCallback = true;
+    t_inTickCallback = true;
+    bool ok=false;
+    try { ok=RunResourceJobSeh(job.fn, job.user); } catch (...) {}
+    if(!ok) {
+        g->resourceAvailable.store(false);
+        g->profile->CancelResourceTick();
+        SHVI_LOG("resource callback faulted/threw; resource jobs disabled until restart");
+    }
+    t_inTickCallback = false;
+    t_inResourceCallback = false;
+}
+
 // ------------------------------------------------------------------ C ABI
 void RemovePresentOwner(HMODULE owner);  // ABI 1.4, below
 HMODULE ModuleOf(const void* address);    // below
@@ -194,12 +280,20 @@ void ApiModuleUnregister(void* module) {
     module = OwnerOf(module);
     g->scheduler.RemoveOwner(module);
     g->tickCallbacks.RemoveOwner(module);
+    {
+        std::lock_guard lock(g->resourceMutex);
+        if (g->resourceJob.module == module) {
+            g->resourceJob = {};
+            g->profile->CancelResourceTick();
+        }
+    }
     g->keys.RemoveOwner(module);
     RemovePresentOwner(static_cast<HMODULE>(module));
 }
 void ApiScriptWait(std::uint32_t ms) { FiberScheduler::Wait(ms); }
 
 void ApiNativeInit(std::uint64_t hash) {
+    t_nativeLastOk = false;
     if (!g || !g->invoker) return;
     g->pendingWait = g->waitHash && hash == g->waitHash;
     g->pendingWaitMs = 0;
@@ -213,6 +307,7 @@ void ApiNativePush64(std::uint64_t v) {
     g->invoker->Push64(v);
 }
 std::uint64_t* ApiNativeCall() {
+    t_nativeLastOk = false;
     std::memset(g_zero, 0, sizeof(g_zero));
     if (!g || !g->invoker) return g_zero;
     if (!FiberScheduler::InScript() && !t_inTickCallback) {  // not on the game thread in a callback: refuse
@@ -226,7 +321,26 @@ std::uint64_t* ApiNativeCall() {
         // in a tick callback WAIT would stall the game thread: ignored (return instead)
         return g_zero;
     }
-    return g->invoker->Call();
+    auto* result = g->invoker->Call();
+    t_nativeLastOk = !g->invoker->LastCallFailed();
+    return result;
+}
+int ApiNativeLastCallOk() { return t_nativeLastOk ? 1 : 0; }
+int ApiResourceTickRequest(shvi_tick_fn fn, void* user, std::uint64_t token, int cancel) {
+    if (!g || !fn) return SHVI_E_INVALID_ARG;
+    if (!g->resourceAvailable.load()) return SHVI_E_UNSUPPORTED;
+    if (!FiberScheduler::InScript() || t_inResourceCallback) return SHVI_E_NOT_READY;
+    auto module = ModuleOf(reinterpret_cast<const void*>(fn));
+    if (!module) return SHVI_E_INVALID_ARG;
+    std::lock_guard lock(g->resourceMutex);
+    auto& job = g->resourceJob;
+    if (job.fn && GetTickCount64() >= job.expires) job = {};
+    if (job.fn && (job.fn != fn || job.user != user || job.module != module)) return SHVI_E_NOT_READY;
+    if (cancel) { job = {}; g->profile->CancelResourceTick(); return SHVI_OK; }
+    if (!g->guard.Allowed() || !g->ready.Open()) return SHVI_E_BLOCKED;
+    if (!g->profile->RequestResourceTick(token)) return SHVI_E_UNSUPPORTED;
+    job = {fn, user, module, GetTickCount64()+500};
+    return SHVI_OK;
 }
 int ApiNativeExists(std::uint64_t hash) {
     if (!g || !g->invoker) return 0;
@@ -283,6 +397,7 @@ void* ApiStaticPtr(std::uint32_t program, std::uint32_t module, std::uint32_t fi
 
 int ApiScriptFunctionCall(std::uint32_t program, std::uint32_t offset, const std::uint64_t* args, std::uint32_t argc,
                           std::uint64_t* ret, std::uint32_t retc) {
+    if (t_inResourceCallback) return SHVI_E_NOT_READY;
     if (!g || !g->profile) return SHVI_E_NOT_READY;
     if (g->guard.Latched()) return SHVI_E_BLOCKED;
     if ((argc && !args) || (retc && !ret) || argc > 64 || retc > 64) return SHVI_E_INVALID_ARG;
@@ -291,6 +406,7 @@ int ApiScriptFunctionCall(std::uint32_t program, std::uint32_t offset, const std
 }
 
 int ApiScriptObjectPin(std::uint64_t object, std::uint64_t* pin) {
+    if (t_inResourceCallback) return SHVI_E_NOT_READY;
     if (!g || !g->profile) return SHVI_E_NOT_READY;
     if (g->guard.Latched()) return SHVI_E_BLOCKED;
     if (!object || !pin) return SHVI_E_INVALID_ARG;
@@ -298,6 +414,7 @@ int ApiScriptObjectPin(std::uint64_t object, std::uint64_t* pin) {
     return g->profile->PinScriptObject(object, pin);
 }
 int ApiScriptObjectUnpin(std::uint64_t pin) {
+    if (t_inResourceCallback) return SHVI_E_NOT_READY;
     if (!g || !g->profile) return SHVI_E_NOT_READY;
     if (!pin) return SHVI_E_INVALID_ARG;
     if (!InGameCallback("script_object_unpin")) return SHVI_E_NOT_READY;
@@ -393,6 +510,9 @@ const shvi_api g_api = {
     ApiNativeExists,                           // 1.5
     ApiScriptFunctionCall,                     // 1.6
     ApiScriptObjectPin, ApiScriptObjectUnpin,  // 1.7
+    ApiNativeLastCallOk,                      // 1.8
+    ApiResourceTickRequest,                   // 1.9
+    ApiInputCapture, ApiMouseDeltaRead,         // 1.10
 };
 
 // ------------------------------------------------------------------ startup
@@ -472,6 +592,8 @@ int FinishStart(std::unique_ptr<Core> core, pe::Module exe, ResolveResult rr, st
 
     g = core.release();  // lives for the process
     LoadPlugins();
+    g->resourceAvailable.store(g->profile->InstallResourceTick(&OnResourceTick));
+    SHVI_LOG("resource callback: %s", g->resourceAvailable.load() ? "available" : "unavailable");
     if (!g->profile->InstallTick(&OnTick)) {
         SHVI_LOG("tick hook failed; staying inert");
         overlay::SetEnabled(false);

@@ -52,6 +52,10 @@ public:
     // thread, with a valid script context active.
     virtual bool InstallTick(TickFn tick) = 0;
     virtual void RemoveTick() = 0;
+    // Dedicated pre-interpreter resource callback; not the ordinary tick.
+    virtual bool InstallResourceTick(TickFn /*tick*/) { return false; }
+    virtual bool RequestResourceTick(std::uint64_t /*token*/) { return false; }
+    virtual void CancelResourceTick() {}
 
     // Runtime guard probe; uses InvokeUnchecked. Game thread.
     virtual GameMode QueryMode(Invoker& inv) = 0;

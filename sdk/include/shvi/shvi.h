@@ -59,7 +59,7 @@ extern "C" {
 #endif
 
 #define SHVI_ABI_MAJOR 1
-#define SHVI_ABI_MINOR 7
+#define SHVI_ABI_MINOR 10
 
 #define SHVI_OK               0
 #define SHVI_E_INVALID_ARG   -1
@@ -194,6 +194,24 @@ typedef struct shvi_api {
        Check SHVI_API_HAS(api, script_object_pin). */
     int       (*script_object_pin)(uint64_t object, uint64_t* pin);
     int       (*script_object_unpin)(uint64_t pin);
+
+    /* ABI 1.8: status of the immediately preceding native_call on this script
+       thread, without invoking another native. Zero on refused/faulted calls.
+       Check SHVI_API_HAS(api, native_last_call_ok). */
+    int       (*native_last_call_ok)(void);
+    /* ABI 1.9: queue one non-yielding callback for a live title script resource
+       context. owner_token=0 selects any validated context; otherwise require
+       that exact resource container. Repeated requests replace the pending
+       job for the same module/fn/user. cancel!=0 cancels it. Jobs expire after
+       500 ms, and are dispatched only in offline ready gameplay. The callback
+       must not WAIT or call the script VM. Optional, Win64 profile-specific. */
+    int       (*resource_tick_request)(shvi_tick_fn fn, void* user, uint64_t owner_token, int cancel);
+
+    /* --- ABI 1.10: optional input ownership; expires unless renewed each frame.
+       Mouse deltas are relative, accumulated only during capture, consumed once.
+       These do not execute natives and are safe outside resource callbacks. */
+    void      (*input_capture)(int capture);
+    int       (*mouse_delta_read)(int32_t* x, int32_t* y);
 } shvi_api;
 
 /* Plugin entry points (exported by the plugin with these exact C names). */
